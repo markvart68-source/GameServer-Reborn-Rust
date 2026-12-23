@@ -18,9 +18,14 @@ Původní projekt i tato verze jsou pod licencí **GPL-3.0** (viz `LICENSE`).
 
 ### Windows
 
-Dvojklik na **`start-windows.bat`**. Při prvním spuštění server sestaví
-(vyžaduje Rust toolchain z [rustup.rs](https://rustup.rs) a Visual Studio
-Build Tools), pak ho rovnou spustí. Dashboard: http://localhost:4242/dashboard
+Dvojklik na **`GameServer-Reborn.exe`** (spouštěč s ikonou čokoládového
+donutu, zdrojáky v `launcher/`) nebo na **`start-windows.bat`**. Při prvním
+spuštění server sestaví (vyžaduje Rust toolchain z
+[rustup.rs](https://rustup.rs) a Visual Studio Build Tools), pak ho rovnou
+spustí a otevře dashboard http://localhost:4242/dashboard v prohlížeči.
+Spouštěč sám sestavíš příkazem
+`cargo build --release --manifest-path launcher/Cargo.toml`
+(výsledek `launcher/target/release/GameServer-Reborn.exe` zkopíruj do kořene projektu).
 
 ### Ubuntu / Linux
 

@@ -1,0 +1,18 @@
+[package]
+name = "gameserver-launcher"
+version = "0.1.0"
+edition = "2024"
+description = "Windows spouštěč GameServer-Reborn s ikonou čokoládového donutu"
+license = "GPL-3.0-only"
+
+[[bin]]
+name = "GameServer-Reborn"
+path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
