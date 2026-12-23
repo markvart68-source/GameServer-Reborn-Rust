@@ -1,0 +1,198 @@
+//! Modul 12 · Admin herní akce.
+//!
+//! Náhrada za `src/routes/mhRoutes/games/admin.controller.js`.
+//! Stejně jako originál bez autentizace – zabezpečení dashboardu
+//! a admin klíče řeší až Fáze 4; routy proto zatím nenechávej
+//! vystavené do veřejného internetu.
+
+use axum::Router;
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use prost::Message;
+
+use super::common::{OK_RESOURCES_XML, blocking, xml_response};
+use crate::app::AppState;
+use crate::proto::data;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/admin/resetTimers/{mayhem_id}", post(reset_timers))
+        .route("/admin/inspectLand/{mayhem_id}", get(inspect_land))
+}
+
+fn land_save_path(state: &AppState, mayhem_id: &str) -> Result<Option<String>, Response> {
+    match state.db.user_by_mayhem_or_user_id(mayhem_id) {
+        Ok(Some(user)) => Ok(user.land_save_path.filter(|p| !p.is_empty())),
+        Ok(None) => Ok(None),
+        Err(err) => {
+            tracing::error!(%err, mayhem_id, "dotaz na land cestu selhal");
+            Err((StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response())
+        }
+    }
+}
+
+/// POST admin/resetTimers – reset denních friend timerů v land souboru.
+async fn reset_timers(
+    State(state): State<AppState>,
+    AxumPath(mayhem_id): AxumPath<String>,
+) -> Response {
+    blocking(move || {
+        let save_path = match land_save_path(&state, &mayhem_id) {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                return (StatusCode::NOT_FOUND, "No saved land for that user").into_response();
+            }
+            Err(response) => return response,
+        };
+        let bytes = match std::fs::read(&save_path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::error!(%err, path = save_path, "čtení landu selhalo");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset timers")
+                    .into_response();
+            }
+        };
+        // Jako originál: poškozený land se nahradí minimálním.
+        let mut land = data::LandMessage::decode(bytes.as_slice()).unwrap_or_else(|err| {
+            tracing::warn!(%err, mayhem_id, "LandMessage nelze dekódovat, vytvářím minimální");
+            data::LandMessage {
+                id: Some(mayhem_id.clone()),
+                ..Default::default()
+            }
+        });
+
+        land.custom_friend_action_data.clear();
+        for limit in &mut land.action_limit_data {
+            limit.time = Some(0);
+        }
+        if let Some(friend_data) = &mut land.friend_data {
+            friend_data.last_played_time = Some(0);
+        }
+        if let Some(count) = &mut land.all_friend_actions_count {
+            count.time = Some(0);
+            count.count = Some(0);
+        }
+        land.friend_list_data.clear();
+        land.friend_list_data_is_created_and_saved = Some(false);
+
+        if let Err(err) = std::fs::write(&save_path, land.encode_to_vec()) {
+            tracing::error!(%err, path = save_path, "zápis landu selhal");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset timers").into_response();
+        }
+        tracing::info!(mayhem_id, "friend timery resetovány");
+        xml_response(OK_RESOURCES_XML)
+    })
+    .await
+}
+
+/// GET admin/inspectLand – JSON náhled uloženého LandMessage.
+async fn inspect_land(
+    State(state): State<AppState>,
+    AxumPath(mayhem_id): AxumPath<String>,
+) -> Response {
+    blocking(move || {
+        let save_path = match land_save_path(&state, &mayhem_id) {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(serde_json::json!({"error": "No saved land for that user"})),
+                )
+                    .into_response();
+            }
+            Err(response) => return response,
+        };
+        let bytes = match std::fs::read(&save_path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::error!(%err, path = save_path, "čtení landu selhalo");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(serde_json::json!({"error": "Failed to read land file"})),
+                )
+                    .into_response();
+            }
+        };
+        // Ověř, že jde o platný LandMessage (jako decode v originálu).
+        if let Err(err) = data::LandMessage::decode(bytes.as_slice()) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({
+                    "error": "Failed to decode LandMessage",
+                    "detail": err.to_string(),
+                })),
+            )
+                .into_response();
+        }
+        let full = match crate::proto::land_message_to_json(&bytes) {
+            Ok(full) => full,
+            Err(detail) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(serde_json::json!({
+                        "error": "Failed to decode LandMessage",
+                        "detail": detail,
+                    })),
+                )
+                    .into_response();
+            }
+        };
+
+        let mut output = serde_json::Map::new();
+        for key in [
+            "id",
+            "friendData",
+            "friendListData",
+            "allFriendActionsCount",
+            "friendListDataIsCreatedAndSaved",
+        ] {
+            if let Some(value) = full.get(key) {
+                output.insert(key.to_owned(), value.clone());
+            }
+        }
+        // numSavedFriends je v InnerLandData, ne na LandMessage (originál
+        // ho četl z neexistujícího pole, takže v JSON chyběl).
+        for key in ["customFriendActionData", "timerData"] {
+            if let Some(value) = full.get(key)
+                && value.as_array().is_some_and(|a| !a.is_empty())
+            {
+                output.insert(key.to_owned(), value.clone());
+            }
+        }
+        if let Some(update_time) = full
+            .get("innerLandData")
+            .and_then(|inner| inner.get("updateTime"))
+        {
+            output.insert("innerLandUpdateTime".to_owned(), update_time.clone());
+        }
+        if let Some(user_data) = full.get("userData") {
+            let mut subset = serde_json::Map::new();
+            for key in ["lastBonusCollection", "lastBonus"] {
+                if let Some(value) = user_data.get(key) {
+                    subset.insert(key.to_owned(), value.clone());
+                }
+            }
+            // Další pole originálu (lastVandalismFeedPosted, creationTime,
+            // updateTime, numSavedFriends) žijí v InnerLandData.
+            if let Some(inner) = full.get("innerLandData") {
+                for key in [
+                    "lastVandalismFeedPosted",
+                    "lastStealBuildingFeedPosted",
+                    "creationTime",
+                    "updateTime",
+                    "numSavedFriends",
+                ] {
+                    if let Some(value) = inner.get(key) {
+                        subset.insert(key.to_owned(), value.clone());
+                    }
+                }
+            }
+            output.insert("userData".to_owned(), serde_json::Value::Object(subset));
+        }
+        output.insert("full".to_owned(), full);
+        axum::Json(serde_json::Value::Object(output)).into_response()
+    })
+    .await
+}

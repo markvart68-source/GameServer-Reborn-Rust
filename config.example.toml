@@ -1,0 +1,39 @@
+# GameServer-Reborn-Rust – ukázková konfigurace.
+# Zkopíruj jako config.toml a uprav. Klíče odpovídají config.json originálu
+# (setup.js), jen jsou v snake_case. Každou hodnotu lze přepsat proměnnou
+# prostředí GSR_<KLÍČ> (např. GSR_LISTEN_PORT=4242), port i přes LISTEN_PORT.
+
+verbose = true
+ip = "0.0.0.0"
+listen_port = 4242
+proxy_port = 8080
+data_directory = "data"
+configs_directory = "configs"
+directions_directory = "directions"
+starting_donuts = 0
+starting_uid = 1000000000000
+starting_mid = "3042000000000000"
+# Prázdný admin_key se při prvním startu vygeneruje a uloží do config.toml.
+admin_key = ""
+# Podpisový klíč id_token JWT. Výchozí hodnota (když klíč chybí) je veřejný
+# klíč z originálu, který očekává herní klient; změna může rozbít login.
+# jwt_secret = "..."
+# Geo/age odpověď identity proxy (výchozí hodnoty jako originál).
+geo_country = "NO"
+geo_min_age_with_consent = "3"
+geo_min_legal_contact_age = 13
+geo_min_legal_reg_age = 13
+use_tsto_api = false
+tsto_api_key = ""
+tsto_api_team = ""
+use_smtp = false
+smtp_host = "mail.example.com"
+smtp_port = 465
+smtp_secure = true
+smtp_user = "user"
+smtp_pass = "pass"
+serve_dlcs_locally = true
+local_dlc_folder = "/dlc"
+backup_directory = "backups"
+backup_interval_ms = 21600000
+max_backups = 10

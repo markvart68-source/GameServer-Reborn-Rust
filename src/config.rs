@@ -1,0 +1,268 @@
+//! Konfigurace serveru.
+//!
+//! Náhrada za `config.json` + `setup.js` originálu. Hodnoty se berou
+//! v pořadí: výchozí → `config.toml` → proměnné prostředí (`GSR_*`,
+//! pro port navíc kompatibilní `LISTEN_PORT` jako v originálu).
+
+use std::path::{Path, PathBuf};
+
+use rand::RngExt;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub verbose: bool,
+    pub ip: String,
+    pub listen_port: u16,
+    pub proxy_port: u16,
+    pub data_directory: PathBuf,
+    /// Adresář s herními JSON konfiguracemi (ClientConfig/GameplayConfig);
+    /// v originálu pevně `configs/` relativně k pracovnímu adresáři.
+    pub configs_directory: PathBuf,
+    /// Adresář s directions JSON pro director API (originál: `directions/`).
+    pub directions_directory: PathBuf,
+    pub starting_donuts: i64,
+    pub starting_uid: i64,
+    pub starting_mid: String,
+    pub admin_key: String,
+    /// Podpisový klíč id_token JWT (HS256) z connect/token.
+    /// Výchozí hodnota je veřejný klíč z originálu, který herní
+    /// klient očekává; lze přepsat v config.toml / GSR_JWT_SECRET.
+    /// Změna může rozbít přihlášení klienta, viz README.
+    pub jwt_secret: String,
+    /// Geo/age odpověď identity proxy (v originálu hardcoded).
+    pub geo_country: String,
+    pub geo_min_age_with_consent: String,
+    pub geo_min_legal_contact_age: u32,
+    pub geo_min_legal_reg_age: u32,
+    pub use_tsto_api: bool,
+    pub tsto_api_key: String,
+    pub tsto_api_team: String,
+    pub use_smtp: bool,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_secure: bool,
+    pub smtp_user: String,
+    pub smtp_pass: String,
+    pub serve_dlcs_locally: bool,
+    pub local_dlc_folder: String,
+    pub backup_directory: PathBuf,
+    pub backup_interval_ms: u64,
+    pub max_backups: u32,
+}
+
+impl Default for Config {
+    /// Výchozí hodnoty přesně podle `DEFAULT_CONFIG` v `setup.js` originálu.
+    fn default() -> Self {
+        Self {
+            verbose: true,
+            ip: "0.0.0.0".to_owned(),
+            listen_port: 4242,
+            proxy_port: 8080,
+            data_directory: PathBuf::from("data"),
+            configs_directory: PathBuf::from("configs"),
+            directions_directory: PathBuf::from("directions"),
+            starting_donuts: 0,
+            starting_uid: 1_000_000_000_000,
+            starting_mid: "3042000000000000".to_owned(),
+            admin_key: String::new(),
+            // Veřejný kompatibilní klíč z connect.controller.js originálu.
+            jwt_secret: "2Tok8RykmQD41uWDv5mI7JTZ7NIhcZAIPtiBm4Z5".to_owned(),
+            geo_country: "NO".to_owned(),
+            geo_min_age_with_consent: "3".to_owned(),
+            geo_min_legal_contact_age: 13,
+            geo_min_legal_reg_age: 13,
+            use_tsto_api: false,
+            tsto_api_key: String::new(),
+            tsto_api_team: String::new(),
+            use_smtp: false,
+            smtp_host: "mail.example.com".to_owned(),
+            smtp_port: 465,
+            smtp_secure: true,
+            smtp_user: "user".to_owned(),
+            smtp_pass: "pass".to_owned(),
+            serve_dlcs_locally: true,
+            local_dlc_folder: "/dlc".to_owned(),
+            backup_directory: PathBuf::from("backups"),
+            backup_interval_ms: 21_600_000,
+            max_backups: 10,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("nelze přečíst konfiguraci {path}: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("chybná konfigurace {path}: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
+    #[error("nelze uložit konfiguraci {path}: {source}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("chybná hodnota proměnné prostředí {name}: {value:?}")]
+    Env { name: String, value: String },
+}
+
+impl Config {
+    /// Načte konfiguraci ze souboru (pokud existuje) a přepíše ji
+    /// proměnnými prostředí. Soubor nevytváří ani nemění.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let mut config = Self::load_file(path)?;
+        config.apply_env()?;
+        Ok(config)
+    }
+
+    fn load_file(path: &Path) -> Result<Self, ConfigError> {
+        if path.exists() {
+            let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+                path: path.to_owned(),
+                source,
+            })?;
+            toml::from_str(&text).map_err(|source| ConfigError::Parse {
+                path: path.to_owned(),
+                source,
+            })
+        } else {
+            Ok(Self::default())
+        }
+    }
+
+    /// Jako [`Config::load`], ale navíc jako `setup.js` originálu:
+    /// chybějící soubor vytvoří a prázdný `admin_key` vygeneruje
+    /// (32 náhodných bajtů v hexu) a uloží zpět do souboru.
+    pub fn load_or_create(path: &Path) -> Result<Self, ConfigError> {
+        let existed = path.exists();
+        // Ukládá se jen souborová konfigurace – env override do ní nepatří.
+        let mut config = Self::load_file(path)?;
+        if config.admin_key.is_empty() {
+            config.admin_key = generate_admin_key();
+            config.save(path)?;
+            if existed {
+                tracing::info!(path = %path.display(), "admin_key vygenerován a uložen");
+            } else {
+                tracing::info!(
+                    path = %path.display(),
+                    "vytvořena výchozí konfigurace – před spuštěním ji zkontroluj"
+                );
+            }
+        } else if !existed {
+            config.save(path)?;
+        }
+        config.apply_env()?;
+        Ok(config)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        let text = toml::to_string_pretty(self).expect("Config je vždy serializovatelná");
+        std::fs::write(path, text).map_err(|source| ConfigError::Write {
+            path: path.to_owned(),
+            source,
+        })
+    }
+
+    /// Cesta k databázi uživatelů – stejně jako originál `data/users.db`.
+    pub fn database_path(&self) -> PathBuf {
+        self.data_directory.join("users.db")
+    }
+
+    fn apply_env(&mut self) -> Result<(), ConfigError> {
+        // Kompatibilita s originálem: LISTEN_PORT má přednost před configem.
+        if let Ok(port) = std::env::var("LISTEN_PORT") {
+            self.listen_port = parse_env("LISTEN_PORT", &port)?;
+        }
+        if let Ok(v) = std::env::var("GSR_LISTEN_PORT") {
+            self.listen_port = parse_env("GSR_LISTEN_PORT", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_IP") {
+            self.ip = v;
+        }
+        if let Ok(v) = std::env::var("GSR_DATA_DIRECTORY") {
+            self.data_directory = PathBuf::from(v);
+        }
+        if let Ok(v) = std::env::var("GSR_CONFIGS_DIRECTORY") {
+            self.configs_directory = PathBuf::from(v);
+        }
+        if let Ok(v) = std::env::var("GSR_DIRECTIONS_DIRECTORY") {
+            self.directions_directory = PathBuf::from(v);
+        }
+        if let Ok(v) = std::env::var("GSR_ADMIN_KEY") {
+            self.admin_key = v;
+        }
+        if let Ok(v) = std::env::var("GSR_JWT_SECRET") {
+            self.jwt_secret = v;
+        }
+        if let Ok(v) = std::env::var("GSR_VERBOSE") {
+            self.verbose = parse_env("GSR_VERBOSE", &v)?;
+        }
+        Ok(())
+    }
+}
+
+fn parse_env<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, ConfigError> {
+    value.parse().map_err(|_| ConfigError::Env {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    })
+}
+
+fn generate_admin_key() -> String {
+    let bytes: [u8; 32] = rand::rng().random();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_original_setup_js() {
+        let c = Config::default();
+        assert_eq!(c.listen_port, 4242);
+        assert_eq!(c.proxy_port, 8080);
+        assert_eq!(c.starting_uid, 1_000_000_000_000);
+        assert_eq!(c.starting_mid, "3042000000000000");
+        assert_eq!(c.backup_interval_ms, 21_600_000);
+        assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
+    }
+
+    #[test]
+    fn partial_toml_keeps_other_defaults() {
+        let dir = std::env::temp_dir().join(format!("gsr-cfg-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "listen_port = 9999\nip = \"127.0.0.1\"\n").unwrap();
+
+        let c = Config::load(&path).unwrap();
+        assert_eq!(c.listen_port, 9999);
+        assert_eq!(c.ip, "127.0.0.1");
+        assert_eq!(c.proxy_port, 8080);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn load_or_create_generates_and_persists_admin_key() {
+        let dir = std::env::temp_dir().join(format!("gsr-cfg-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        let first = Config::load_or_create(&path).unwrap();
+        assert_eq!(first.admin_key.len(), 64);
+        assert!(first.admin_key.chars().all(|c| c.is_ascii_hexdigit()));
+
+        let second = Config::load_or_create(&path).unwrap();
+        assert_eq!(first.admin_key, second.admin_key);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

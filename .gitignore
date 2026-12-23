@@ -1,0 +1,10 @@
+/target
+config.toml
+data/
+backups/
+dlc/
+*.log
+*.db
+*.db-wal
+*.db-shm
+.env
