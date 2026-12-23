@@ -1,0 +1,1264 @@
+//! Modul 23 · Dashboard API.
+//!
+//! Náhrada za `src/routes/dashboardRoutes/api/api.controller.js`
+//! (1470 řádků). Stejný router se mountuje pod `/dashboard/api`
+//! i `/userdash/api` jako v originálu: admin endpointy vyžadují
+//! admin přihlášení (viz [`super::dashboard`]), friends endpointy
+//! cookie `userToken` hráče. Tvar JSON odpovědí kopíruje originál.
+//!
+//! Odchylky z bezpečnostních důvodů: `friends/debug/all-users`
+//! vyžaduje admina (originál stačil jakýkoli token v cookie, ani
+//! neověřoval existenci uživatele) a mazání souborů validuje
+//! MayhemId proti path traversal. Zálohy (create/delete/restore)
+//! patří do Fáze 5 a vrací 501; seznam existujících záloh funguje.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Multipart, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use prost::Message;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::common::{blocking, now_ms, now_secs};
+use super::dashboard::{admin_unauthorized, cookie_value, is_admin};
+use crate::app::AppState;
+use crate::config::Config;
+use crate::db::UserRecord;
+use crate::proto::data;
+
+fn json_body(body: &Bytes) -> Value {
+    serde_json::from_slice(body).unwrap_or_else(|_| json!({}))
+}
+
+fn str_field(body: &Value, name: &str) -> Option<String> {
+    body.get(name)
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+}
+
+fn i64_field(body: &Value, name: &str) -> Option<i64> {
+    body.get(name).and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    })
+}
+
+/// MayhemId smí být jen bezpečný název adresáře (ochrana proti
+/// path traversal při mazání/uploadu save souborů).
+fn safe_mayhem_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn user_dir(state: &AppState, mayhem_id: &str) -> PathBuf {
+    state.config.data_directory.join(mayhem_id)
+}
+
+fn statistics_json(state: &AppState) -> Value {
+    let stats = state.sessions.statistics();
+    json!({
+        "totalActive": stats.total_active,
+        "averageSessionLength": stats.average_session_length_secs,
+        "longestSession": stats.longest_session_secs,
+        "shortestSession": stats.shortest_session_secs,
+        "serverDistribution": stats.server_distribution,
+    })
+}
+
+// --- Players ---
+
+async fn players_current(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({"success": false, "error": "Invalid or Empty Key"})),
+        )
+            .into_response();
+    }
+    let now = Instant::now();
+    let now_epoch_ms = now_ms();
+    let players: Vec<Value> = state
+        .sessions
+        .active_sessions()
+        .iter()
+        .map(|s| {
+            json!({
+                "sessionId": s.session_id,
+                "userId": s.user_id,
+                "mayhemId": s.mayhem_id,
+                "hostname": s.hostname,
+                "username": s.username,
+                "visitingFriendId": s.visiting_friend_id,
+                "connectedAt": now_epoch_ms - (s.seconds_active(now) as i64 * 1000),
+                "lastActive": now_epoch_ms - (s.last_activity_seconds_ago(now) as i64 * 1000),
+                "secondsActive": s.seconds_active(now),
+                "lastActivitySeconds": s.last_activity_seconds_ago(now),
+            })
+        })
+        .collect();
+    axum::Json(json!({
+        "success": true,
+        "data": {
+            "players": players,
+            "statistics": statistics_json(&state),
+            "timestamp": now_ms(),
+        }
+    }))
+    .into_response()
+}
+
+/// Veřejný jako v originálu – vrací jen počet aktivních hráčů.
+async fn players_count(State(state): State<AppState>) -> Response {
+    axum::Json(json!({
+        "success": true,
+        "data": state.sessions.active_player_count(),
+        "timestamp": now_ms(),
+    }))
+    .into_response()
+}
+
+async fn players_statistics(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({"success": false, "error": "Invalid or Empty Key"})),
+        )
+            .into_response();
+    }
+    axum::Json(json!({
+        "success": true,
+        "data": statistics_json(&state),
+        "timestamp": now_ms(),
+    }))
+    .into_response()
+}
+
+// --- General ---
+
+async fn general_statistics(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    axum::Json(json!({
+        "status": if state.running.load(Ordering::Relaxed) { "Online" } else { "Offline" },
+        "uptime": state.started_at.elapsed().as_secs_f64(),
+        "connectedUsers": state.sessions.active_player_count(),
+    }))
+    .into_response()
+}
+
+async fn general_start(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    state.running.store(true, Ordering::Relaxed);
+    tracing::info!("server zapnut z admin dashboardu");
+    (StatusCode::OK, "Started Server").into_response()
+}
+
+async fn general_stop(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    state.running.store(false, Ordering::Relaxed);
+    tracing::info!("server vypnut z admin dashboardu (dashboard zůstává dostupný)");
+    (StatusCode::OK, "Stopped Server").into_response()
+}
+
+// --- Event ---
+
+fn event_name_for(lobby_time_ms: i64) -> Option<String> {
+    if lobby_time_ms == 0 {
+        return None;
+    }
+    static EVENTS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let events = EVENTS.get_or_init(|| {
+        serde_json::from_slice(include_bytes!("../../assets/events.json"))
+            .unwrap_or_else(|_| json!({}))
+    });
+    let seconds = if lobby_time_ms > 100_000_000_000 {
+        lobby_time_ms / 1000
+    } else {
+        lobby_time_ms
+    };
+    events
+        .as_object()?
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .find(|e| e.get("timestamp").and_then(Value::as_i64) == Some(seconds))
+        .and_then(|e| e.get("name").and_then(Value::as_str))
+        .map(str::to_owned)
+}
+
+async fn event_set(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let body = json_body(&body);
+    let mut ts = i64_field(&body, "timestamp").unwrap_or(0);
+    if ts > 0 && ts < 100_000_000_000 {
+        ts *= 1000;
+    }
+    state.lobby_time.store(ts, Ordering::Relaxed);
+    tracing::info!(lobby_time = ts, "lobbyTime nastaven z dashboardu");
+    axum::Json(json!({
+        "lobbyTime": ts,
+        "eventName": event_name_for(ts),
+    }))
+    .into_response()
+}
+
+async fn event_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let lobby_time = state.lobby_time.load(Ordering::Relaxed);
+    axum::Json(json!({
+        "lobbyTime": lobby_time,
+        "eventName": event_name_for(lobby_time),
+    }))
+    .into_response()
+}
+
+// --- Users ---
+
+fn paging(body: &Value) -> (i64, i64, String) {
+    let page = i64_field(body, "page").unwrap_or(1).max(1);
+    let page_size = i64_field(body, "pageSize").unwrap_or(10).clamp(1, 200);
+    let query = str_field(body, "query").unwrap_or_default();
+    (page, page_size, query)
+}
+
+async fn users_get(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let (page, page_size, query) = paging(&json_body(&body));
+    blocking(move || match state.db.list_users(page, page_size, &query) {
+        Ok(rows) => {
+            let data: Vec<Value> = rows
+                .iter()
+                .map(|u| {
+                    json!({
+                        "UserName": u.user_name,
+                        "UserEmail": u.user_email,
+                        "MayhemId": u.mayhem_id,
+                        "UserId": u.user_id,
+                        "LastPlayedTime": u.last_played_time,
+                    })
+                })
+                .collect();
+            axum::Json(json!({"data": data})).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "dashboard users/get selhal");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+        }
+    })
+    .await
+}
+
+async fn users_update(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let body = json_body(&body);
+    let (Some(mayhem_id), Some(field)) = (str_field(&body, "mayhemId"), str_field(&body, "field"))
+    else {
+        return (StatusCode::BAD_REQUEST, "Invalid field").into_response();
+    };
+    if !matches!(
+        field.as_str(),
+        "UserName" | "UserEmail" | "MayhemId" | "UserId"
+    ) {
+        return (StatusCode::BAD_REQUEST, "Invalid field").into_response();
+    }
+    let new_value = body
+        .get("newValue")
+        .map(|v| match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .unwrap_or_default();
+    blocking(
+        move || match state.db.update_user_field(&mayhem_id, &field, &new_value) {
+            Ok(_) => StatusCode::OK.into_response(),
+            Err(err) => {
+                let message = err.to_string();
+                if message.contains("neplatné pole") {
+                    (StatusCode::BAD_REQUEST, "Invalid field").into_response()
+                } else {
+                    tracing::error!(%err, "dashboard users/update selhal");
+                    (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+                }
+            }
+        },
+    )
+    .await
+}
+
+async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let body = json_body(&body);
+    let Some(mayhem_id) = str_field(&body, "mayhemId").filter(|id| safe_mayhem_id(id)) else {
+        return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+    };
+    blocking(move || {
+        let exists = state
+            .db
+            .user_by_mayhem_id(&mayhem_id)
+            .ok()
+            .flatten()
+            .is_some();
+        if !exists {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        }
+        if let Err(err) = state.db.delete_user_by_mayhem_id(&mayhem_id) {
+            tracing::error!(%err, "dashboard users/delete selhal");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        }
+        let dir = user_dir(&state, &mayhem_id);
+        if dir.exists()
+            && let Err(err) = std::fs::remove_dir_all(&dir)
+        {
+            tracing::warn!(%err, ?dir, "smazání dat uživatele selhalo");
+        }
+        (StatusCode::OK, "Deleted user").into_response()
+    })
+    .await
+}
+
+// --- Savefiles ---
+
+fn currency_path(state: &AppState, user: &UserRecord) -> Option<PathBuf> {
+    let mayhem_id = user.mayhem_id.as_deref()?;
+    match user.currency_save_path.as_deref().filter(|p| !p.is_empty()) {
+        Some(path) => Some(PathBuf::from(path)),
+        None => {
+            let path = user_dir(state, mayhem_id).join(format!("{mayhem_id}.currency"));
+            let _ = state
+                .db
+                .update_currency_save_path(mayhem_id, &path.to_string_lossy());
+            Some(path)
+        }
+    }
+}
+
+fn land_path(state: &AppState, user: &UserRecord) -> Option<PathBuf> {
+    let mayhem_id = user.mayhem_id.as_deref()?;
+    match user.land_save_path.as_deref().filter(|p| !p.is_empty()) {
+        Some(path) => Some(PathBuf::from(path)),
+        None => {
+            let path = user_dir(state, mayhem_id).join(format!("{mayhem_id}.land"));
+            let _ = state
+                .db
+                .update_land_save_path(mayhem_id, &path.to_string_lossy());
+            Some(path)
+        }
+    }
+}
+
+async fn savefiles_set_donuts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let body = json_body(&body);
+    let Some(mayhem_id) = str_field(&body, "mayhemId") else {
+        return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+    };
+    let Some(donuts) = i64_field(&body, "donuts") else {
+        return (StatusCode::BAD_REQUEST, "Missing donuts").into_response();
+    };
+    blocking(move || {
+        let user = match state.db.user_by_mayhem_id(&mayhem_id) {
+            Ok(Some(user)) => user,
+            _ => {
+                return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+            }
+        };
+        let Some(path) = currency_path(&state, &user) else {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        };
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            tracing::error!(%err, "vytvoření adresáře měny selhalo");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        }
+        let amount = donuts.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let message = data::CurrencyData {
+            id: Some(mayhem_id.clone()),
+            vc_total_purchased: Some(0),
+            vc_total_awarded: Some(amount),
+            vc_balance: Some(amount),
+            created_at: Some(1_700_000_000_000),
+            updated_at: Some(now_ms()),
+            unverified: None,
+        };
+        match std::fs::write(&path, message.encode_to_vec()) {
+            Ok(()) => (StatusCode::OK, "Donuts updated").into_response(),
+            Err(err) => {
+                tracing::error!(%err, "zápis měny selhal");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+async fn savefiles_get(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let (page, page_size, query) = paging(&json_body(&body));
+    blocking(move || match state.db.list_users(page, page_size, &query) {
+        Ok(rows) => {
+            let data: Vec<Value> = rows
+                .iter()
+                .map(|u| {
+                    let donuts = currency_path(&state, u)
+                        .and_then(|path| std::fs::read(path).ok())
+                        .and_then(|bytes| data::CurrencyData::decode(bytes.as_slice()).ok())
+                        .and_then(|c| c.vc_balance)
+                        .map(i64::from)
+                        .unwrap_or(state.config.starting_donuts);
+                    json!({
+                        "UserName": u.user_name,
+                        "UserEmail": u.user_email,
+                        "MayhemId": u.mayhem_id,
+                        "DonutCount": donuts,
+                    })
+                })
+                .collect();
+            axum::Json(json!({"data": data})).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "dashboard savefiles/get selhal");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+        }
+    })
+    .await
+}
+
+/// Přečte multipart formulář: pole `town` (soubor) a textová pole.
+pub async fn read_town_upload(
+    mut multipart: Multipart,
+) -> Result<(std::collections::HashMap<String, String>, Option<Bytes>), Response> {
+    let mut fields = std::collections::HashMap::new();
+    let mut town = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(err) => {
+                tracing::warn!(%err, "multipart upload selhal");
+                return Err((StatusCode::BAD_REQUEST, "Upload failed").into_response());
+            }
+        };
+        let name = field.name().unwrap_or_default().to_owned();
+        match field.bytes().await {
+            Ok(bytes) => {
+                if name == "town" {
+                    town = Some(bytes);
+                } else {
+                    fields.insert(name, String::from_utf8_lossy(&bytes).into_owned());
+                }
+            }
+            Err(err) => {
+                tracing::warn!(%err, "čtení multipart pole selhalo");
+                return Err((StatusCode::BAD_REQUEST, "Upload failed").into_response());
+            }
+        }
+    }
+    Ok((fields, town))
+}
+
+pub fn write_town_file(path: &Path, bytes: &Bytes) -> Result<(), Response> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|err| {
+            tracing::error!(%err, "vytvoření adresáře města selhalo");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+        })?;
+    }
+    std::fs::write(path, bytes).map_err(|err| {
+        tracing::error!(%err, "zápis města selhal");
+        (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+    })
+}
+
+pub fn export_town_file(path: &Path) -> Response {
+    match std::fs::read(path) {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"town.land\"",
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response(),
+    }
+}
+
+async fn savefiles_upload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let (fields, town) = match read_town_upload(multipart).await {
+        Ok(result) => result,
+        Err(response) => return response,
+    };
+    let Some(bytes) = town else {
+        return (StatusCode::BAD_REQUEST, "No town uploaded").into_response();
+    };
+    let Some(mayhem_id) = fields.get("mayhemId").cloned() else {
+        return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+    };
+    blocking(move || {
+        let user = match state.db.user_by_mayhem_id(&mayhem_id) {
+            Ok(Some(user)) => user,
+            _ => {
+                return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+            }
+        };
+        let Some(path) = land_path(&state, &user) else {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        };
+        match write_town_file(&path, &bytes) {
+            Ok(()) => (StatusCode::OK, "Town uploaded").into_response(),
+            Err(response) => response,
+        }
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct MayhemQuery {
+    #[serde(rename = "mayhemId")]
+    mayhem_id: Option<String>,
+}
+
+async fn savefiles_export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<MayhemQuery>,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let Some(mayhem_id) = query.mayhem_id else {
+        return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+    };
+    blocking(move || {
+        let user = match state.db.user_by_mayhem_id(&mayhem_id) {
+            Ok(Some(user)) => user,
+            _ => {
+                return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+            }
+        };
+        match user.land_save_path.as_deref().filter(|p| !p.is_empty()) {
+            Some(path) => export_town_file(Path::new(path)),
+            None => (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response(),
+        }
+    })
+    .await
+}
+
+async fn savefiles_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<MayhemQuery>,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let Some(mayhem_id) = query.mayhem_id.filter(|id| safe_mayhem_id(id)) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response();
+    };
+    blocking(move || {
+        let dir = user_dir(&state, &mayhem_id);
+        if !dir.exists() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response();
+        }
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => (StatusCode::OK, "Deleted town").into_response(),
+            Err(err) => {
+                tracing::error!(%err, "smazání města selhalo");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+// --- Logs ---
+
+const LOG_FILE: &str = "latest.log";
+
+fn last_log_lines(lines: usize) -> Vec<String> {
+    let content = std::fs::read_to_string(LOG_FILE).unwrap_or_default();
+    let all: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
+    let start = all.len().saturating_sub(lines);
+    all[start..].iter().map(|l| (*l).to_owned()).collect()
+}
+
+#[derive(Deserialize)]
+struct LogsQuery {
+    lines: Option<usize>,
+}
+
+async fn logs_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<LogsQuery>,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let lines = query.lines.unwrap_or(500).min(10_000);
+    blocking(move || axum::Json(json!({"data": last_log_lines(lines)})).into_response()).await
+}
+
+struct LogStream {
+    rx: tokio::sync::mpsc::Receiver<Result<axum::response::sse::Event, std::convert::Infallible>>,
+}
+
+impl futures_core::Stream for LogStream {
+    type Item = Result<axum::response::sse::Event, std::convert::Infallible>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+/// SSE stream logů: nejdřív posledních 200 řádků, pak přírůstky
+/// souboru `latest.log` (polling; soubor zatím nikdo nezapisuje,
+/// zápis logu do souboru řeší Fáze 5 – endpoint je připravený).
+async fn logs_stream(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    tokio::spawn(async move {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut offset: u64 = 0;
+        let retry = axum::response::sse::Event::default().retry(std::time::Duration::from_secs(2));
+        if tx.send(Ok(retry)).await.is_err() {
+            return;
+        }
+        let initial = last_log_lines(200).join("\n");
+        if !initial.is_empty() {
+            let event = axum::response::sse::Event::default().data(json!(initial).to_string());
+            if tx.send(Ok(event)).await.is_err() {
+                return;
+            }
+        }
+        if let Ok(metadata) = std::fs::metadata(LOG_FILE) {
+            offset = metadata.len();
+        }
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let Ok(mut file) = std::fs::File::open(LOG_FILE) else {
+                continue;
+            };
+            let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            if len < offset {
+                offset = 0;
+            }
+            if len == offset {
+                continue;
+            }
+            if file.seek(SeekFrom::Start(offset)).is_err() {
+                continue;
+            }
+            let mut chunk = String::new();
+            if file.read_to_string(&mut chunk).is_err() {
+                continue;
+            }
+            offset = len;
+            let chunk = chunk.trim_end_matches('\n').to_owned();
+            if chunk.is_empty() {
+                continue;
+            }
+            let event = axum::response::sse::Event::default().data(json!(chunk).to_string());
+            if tx.send(Ok(event)).await.is_err() {
+                return;
+            }
+        }
+    });
+    axum::response::sse::Sse::new(LogStream { rx })
+        .keep_alive(
+            axum::response::sse::KeepAlive::new()
+                .interval(std::time::Duration::from_secs(15))
+                .text("keep-alive"),
+        )
+        .into_response()
+}
+
+async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    blocking(move || {
+        let audit = format!("[{}] Logs cleared by admin\n", now_secs());
+        if let Err(err) = std::fs::write(LOG_FILE, &audit) {
+            tracing::error!(%err, "vyčištění logu selhalo");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        }
+        axum::Json(json!({
+            "message": "Cleared logs",
+            "stdoutIsTTY": false,
+            "data": last_log_lines(500),
+            "cleared": true,
+        }))
+        .into_response()
+    })
+    .await
+}
+
+// --- Config ---
+
+const SECRET_CONFIG_FIELDS: [&str; 4] = ["admin_key", "jwt_secret", "tsto_api_key", "smtp_pass"];
+
+async fn config_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    blocking(move || {
+        let mut value = serde_json::to_value(&*state.config).unwrap_or_else(|_| json!({}));
+        if let Some(object) = value.as_object_mut() {
+            for field in SECRET_CONFIG_FIELDS {
+                if object.contains_key(field) {
+                    object.insert(field.to_owned(), json!(""));
+                }
+            }
+        }
+        axum::Json(value).into_response()
+    })
+    .await
+}
+
+async fn config_update(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let updates = json_body(&body);
+    blocking(move || {
+        // Základ je aktuální soubor (ne env overrides), aby se
+        // tajemství z prostředí nezapsala na disk.
+        let mut merged = std::fs::read_to_string(&*state.config_path)
+            .ok()
+            .and_then(|text| toml::from_str::<Config>(&text).ok())
+            .and_then(|config| serde_json::to_value(config).ok())
+            .unwrap_or_else(|| serde_json::to_value(&*state.config).unwrap_or_else(|_| json!({})));
+        let (Some(target), Some(source)) = (merged.as_object_mut(), updates.as_object()) else {
+            return (StatusCode::BAD_REQUEST, "Invalid config").into_response();
+        };
+        for (key, value) in source {
+            if !target.contains_key(key) {
+                continue;
+            }
+            if SECRET_CONFIG_FIELDS.contains(&key.as_str())
+                && value.as_str().is_some_and(str::is_empty)
+            {
+                continue;
+            }
+            target.insert(key.clone(), value.clone());
+        }
+        let config: Config = match serde_json::from_value(merged) {
+            Ok(config) => config,
+            Err(err) => {
+                tracing::warn!(%err, "neplatná konfigurace z dashboardu");
+                return (StatusCode::BAD_REQUEST, "Invalid config").into_response();
+            }
+        };
+        match config.save(&state.config_path) {
+            Ok(()) => {
+                tracing::info!("konfigurace upravena z dashboardu (platí po restartu)");
+                (StatusCode::OK, "Updated config").into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "uložení konfigurace selhalo");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+async fn config_restart(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            tracing::error!(%err, "restart: nelze zjistit cestu k binárce");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        }
+    };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        tracing::info!("restartuji server z dashboardu");
+        match std::process::Command::new(&exe).args(&args).spawn() {
+            Ok(_) => std::process::exit(0),
+            Err(err) => tracing::error!(%err, "restart: spuštění nové instance selhalo"),
+        }
+    });
+    (StatusCode::OK, "Restarting server").into_response()
+}
+
+// --- Friends (userToken cookie) ---
+
+fn friend_user(state: &AppState, headers: &HeaderMap) -> Option<UserRecord> {
+    let token = cookie_value(headers, "userToken")?;
+    state.db.user_by_access_token(&token).ok().flatten()
+}
+
+fn friend_json(state: &AppState, user: &UserRecord) -> Value {
+    let online = user
+        .user_id
+        .as_ref()
+        .is_some_and(|id| state.sessions.get_session(&id.to_string()).is_some());
+    json!({
+        "mayhemId": user.mayhem_id,
+        "userId": user.user_id,
+        "username": user.user_name,
+        "lastActive": user.last_played_time,
+        "isOnline": online,
+    })
+}
+
+async fn friends_debug_all_users(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    // Originál přijímal jakýkoli token bez ověření – bezpečnostní
+    // díra; tady vyžadujeme admina (viz README).
+    if !is_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({"error": "Not authenticated"})),
+        )
+            .into_response();
+    }
+    blocking(move || match state.db.list_users(1, 100, "") {
+        Ok(rows) => {
+            let users: Vec<Value> = rows
+                .iter()
+                .map(|u| {
+                    json!({
+                        "MayhemId": u.mayhem_id,
+                        "UserId": u.user_id,
+                        "UserName": u.user_name,
+                    })
+                })
+                .collect();
+            axum::Json(json!({"users": users, "count": users.len()})).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "friends/debug selhal");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({"error": "Internal error"})),
+            )
+                .into_response()
+        }
+    })
+    .await
+}
+
+async fn friends_search(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let body = json_body(&body);
+    blocking(move || {
+        let Some(me) = friend_user(&state, &headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": "Not authenticated"})),
+            )
+                .into_response();
+        };
+        let username = str_field(&body, "username").unwrap_or_default();
+        let my_mayhem = me.mayhem_id.clone().unwrap_or_default();
+        match state.db.search_user_by_name(&username, &my_mayhem) {
+            Ok(Some(found)) => {
+                let found_mayhem = found.mayhem_id.clone().unwrap_or_default();
+                let status = state
+                    .db
+                    .friend_status(&my_mayhem, &found_mayhem)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "none".to_owned());
+                axum::Json(json!({
+                    "found": true,
+                    "user": {
+                        "mayhemId": found.mayhem_id,
+                        "userId": found.user_id,
+                        "username": found.user_name,
+                    },
+                    "relationshipStatus": status,
+                }))
+                .into_response()
+            }
+            Ok(None) => {
+                axum::Json(json!({"found": false, "message": "User not found"})).into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "friends/search selhal");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({"error": "Internal error"})),
+                )
+                    .into_response()
+            }
+        }
+    })
+    .await
+}
+
+async fn friends_send_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let body = json_body(&body);
+    blocking(move || {
+        let Some(me) = friend_user(&state, &headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": "Not authenticated"})),
+            )
+                .into_response();
+        };
+        let my_mayhem = me.mayhem_id.clone().unwrap_or_default();
+        let Some(target) = str_field(&body, "targetMayhemId") else {
+            return axum::Json(json!({"success": false, "message": "Missing targetMayhemId"}))
+                .into_response();
+        };
+        if let Ok(Some(status)) = state.db.friend_status(&my_mayhem, &target) {
+            return axum::Json(json!({
+                "success": false,
+                "message": format!("Already {status}"),
+            }))
+            .into_response();
+        }
+        match state
+            .db
+            .insert_friend(&my_mayhem, &target, "pending", now_secs())
+        {
+            Ok(()) => axum::Json(json!({
+                "success": true,
+                "message": "Friend request sent",
+            }))
+            .into_response(),
+            Err(err) => {
+                tracing::error!(%err, "friends/send-request selhal");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({"error": "Internal error"})),
+                )
+                    .into_response()
+            }
+        }
+    })
+    .await
+}
+
+async fn friends_accept_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let body = json_body(&body);
+    blocking(move || {
+        let Some(me) = friend_user(&state, &headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": "Not authenticated"})),
+            )
+                .into_response();
+        };
+        let my_mayhem = me.mayhem_id.clone().unwrap_or_default();
+        let Some(from) = str_field(&body, "fromMayhemId") else {
+            return axum::Json(json!({"success": false, "message": "Missing fromMayhemId"}))
+                .into_response();
+        };
+        let _ = state.db.accept_invitation(&from, &my_mayhem);
+        let _ = state
+            .db
+            .insert_friend_ignore(&my_mayhem, &from, "accepted", now_secs());
+        axum::Json(json!({
+            "success": true,
+            "message": "Friend request accepted",
+        }))
+        .into_response()
+    })
+    .await
+}
+
+async fn friends_reject_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let body = json_body(&body);
+    blocking(move || {
+        let Some(me) = friend_user(&state, &headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": "Not authenticated"})),
+            )
+                .into_response();
+        };
+        let my_mayhem = me.mayhem_id.clone().unwrap_or_default();
+        let Some(from) = str_field(&body, "fromMayhemId") else {
+            return axum::Json(json!({"success": false, "message": "Missing fromMayhemId"}))
+                .into_response();
+        };
+        let _ = state.db.delete_friend(&from, &my_mayhem, "pending");
+        axum::Json(json!({
+            "success": true,
+            "message": "Friend request rejected",
+        }))
+        .into_response()
+    })
+    .await
+}
+
+async fn friends_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    blocking(move || {
+        let Some(me) = friend_user(&state, &headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": "Invalid token"})),
+            )
+                .into_response();
+        };
+        let my_mayhem = me.mayhem_id.clone().unwrap_or_default();
+        match state.db.dashboard_friends(&my_mayhem, "accepted", false) {
+            Ok(rows) => {
+                let friends: Vec<Value> = rows.iter().map(|u| friend_json(&state, u)).collect();
+                axum::Json(json!({"success": true, "friends": friends})).into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "friends/list selhal");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({"error": "Internal error"})),
+                )
+                    .into_response()
+            }
+        }
+    })
+    .await
+}
+
+async fn friends_pending(state: AppState, headers: HeaderMap, inbound: bool) -> Response {
+    blocking(move || {
+        let Some(me) = friend_user(&state, &headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": "Invalid token"})),
+            )
+                .into_response();
+        };
+        let my_mayhem = me.mayhem_id.clone().unwrap_or_default();
+        match state.db.dashboard_friends(&my_mayhem, "pending", inbound) {
+            Ok(rows) => {
+                let pending: Vec<Value> = rows.iter().map(|u| friend_json(&state, u)).collect();
+                axum::Json(json!({"success": true, "pending": pending})).into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "friends/pending selhal");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({"error": "Internal error"})),
+                )
+                    .into_response()
+            }
+        }
+    })
+    .await
+}
+
+async fn friends_pending_sent(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    friends_pending(state, headers, false).await
+}
+
+async fn friends_pending_received(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    friends_pending(state, headers, true).await
+}
+
+async fn friends_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let body = json_body(&body);
+    blocking(move || {
+        let Some(me) = friend_user(&state, &headers) else {
+            return (
+                StatusCode::UNAUTHORIZED,
+                axum::Json(json!({"error": "Not authenticated"})),
+            )
+                .into_response();
+        };
+        let my_mayhem = me.mayhem_id.clone().unwrap_or_default();
+        let Some(friend) = str_field(&body, "friendMayhemId") else {
+            return axum::Json(json!({"success": false, "message": "Missing friendMayhemId"}))
+                .into_response();
+        };
+        let _ = state.db.delete_friend_both_ways(&my_mayhem, &friend);
+        axum::Json(json!({
+            "success": true,
+            "message": "Friend removed",
+        }))
+        .into_response()
+    })
+    .await
+}
+
+// --- Backups (Fáze 5) ---
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// Seznam existujících záloh (metadata `.json` soubory jako
+/// v originálu) – čtení funguje už teď, vytváření/obnova Fáze 5.
+async fn backups_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    blocking(move || {
+        let mut backups: Vec<Value> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&state.config.backup_directory) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "json")
+                    && let Ok(text) = std::fs::read_to_string(&path)
+                    && let Ok(metadata) = serde_json::from_str::<Value>(&text)
+                {
+                    let size = metadata.get("size").and_then(Value::as_u64).unwrap_or(0);
+                    backups.push(json!({
+                        "name": metadata.get("name"),
+                        "created": metadata.get("created"),
+                        "size": size,
+                        "formattedSize": format_bytes(size),
+                        "reason": metadata.get("reason"),
+                        "files": metadata.get("files"),
+                        "timestamp": metadata.get("timestamp"),
+                    }));
+                }
+            }
+        }
+        backups.sort_by_key(|b| std::cmp::Reverse(b["timestamp"].as_i64().unwrap_or(0)));
+        let total_size: u64 = backups.iter().filter_map(|b| b["size"].as_u64()).sum();
+        axum::Json(json!({
+            "backupCount": backups.len(),
+            "totalSize": total_size,
+            "formattedTotalSize": format_bytes(total_size),
+            "lastBackupTime": Value::Null,
+            "nextBackupTime": Value::Null,
+            "backups": backups,
+        }))
+        .into_response()
+    })
+    .await
+}
+
+async fn backups_phase5(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        axum::Json(json!({
+            "success": false,
+            "error": "Backups are not implemented yet (Phase 5)",
+        })),
+    )
+        .into_response()
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/players/current", get(players_current))
+        .route("/players/count", get(players_count))
+        .route("/players/statistics", get(players_statistics))
+        .route("/general/statistics", get(general_statistics))
+        .route("/general/start", post(general_start))
+        .route("/general/stop", post(general_stop))
+        .route("/event/set", post(event_set))
+        .route("/event/get", get(event_get))
+        .route("/users/get", post(users_get))
+        .route("/users/update", post(users_update))
+        .route("/users/delete", post(users_delete))
+        .route("/savefiles/setDonuts", post(savefiles_set_donuts))
+        .route("/savefiles/get", post(savefiles_get))
+        .route("/savefiles/upload", post(savefiles_upload))
+        .route("/savefiles/export", get(savefiles_export))
+        .route("/savefiles/delete", post(savefiles_delete))
+        .route("/logs", get(logs_get))
+        .route("/logs/stream", get(logs_stream))
+        .route("/logs/clear", post(logs_clear))
+        .route("/config/get", get(config_get))
+        .route("/config/update", post(config_update))
+        .route("/config/restart", post(config_restart))
+        .route("/friends/debug/all-users", get(friends_debug_all_users))
+        .route("/friends/search", post(friends_search))
+        .route("/friends/send-request", post(friends_send_request))
+        .route("/friends/accept-request", post(friends_accept_request))
+        .route("/friends/reject-request", post(friends_reject_request))
+        .route("/friends/list", get(friends_list))
+        .route("/friends/pending-sent", get(friends_pending_sent))
+        .route("/friends/pending-received", get(friends_pending_received))
+        .route("/friends/remove", post(friends_remove))
+        .route("/backups/list", get(backups_list))
+        .route("/backups/create", post(backups_phase5))
+        .route("/backups/delete", post(backups_phase5))
+        .route("/backups/restore", post(backups_phase5))
+        .layer(axum::extract::DefaultBodyLimit::max(52_428_800))
+}

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>User Dashboard | {% block title %}Home{% endblock %}</title>
+<link rel="stylesheet" href="/dashboard/assets/userdash.css">
+<style>
+  .dash-row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.5rem 0}
+  .dash-msg{min-height:1.2em} input,button{padding:.4rem .6rem}
+  .dash-table{width:100%;border-collapse:collapse}.dash-table td,.dash-table th{padding:.4rem .6rem;text-align:left}
+</style>
+</head>
+<body>
+<main class="content-container"><div class="content-wrapper">
+{% block content %}{% endblock %}
+</div></main>
+<script>
+async function api(path, opts) {
+  const res = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
+  const text = await res.text();
+  let data = null; try { data = JSON.parse(text); } catch(e) {}
+  return {status: res.status, ok: res.ok, text, data};
+}
+function esc(s){return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

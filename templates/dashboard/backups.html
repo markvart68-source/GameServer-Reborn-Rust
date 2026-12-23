@@ -1,0 +1,28 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Backups{% endblock %}
+{% block content %}
+<h1>Backups</h1>
+<p>Creating, restoring and deleting backups arrives in Phase 5 (Provoz).
+Existing backup files in the backup directory are listed below.</p>
+<div class="dash-row">
+  <button onclick="createBackup()">Create backup</button>
+  <span class="dash-msg" id="msg"></span>
+</div>
+<pre class="dash-pre" id="list">Loading…</pre>
+{% endblock %}
+{% block scripts %}
+<script>
+async function loadBackups(){
+  const r = await api('/dashboard/api/backups/list');
+  document.getElementById('list').textContent =
+    r.ok ? JSON.stringify(r.data, null, 2) : r.text;
+}
+async function createBackup(){
+  const r = await api('/dashboard/api/backups/create', {method:'POST', body:'{}'});
+  document.getElementById('msg').textContent =
+    (r.data && r.data.error) || r.text;
+  loadBackups();
+}
+loadBackups();
+</script>
+{% endblock %}

@@ -5,8 +5,10 @@
 //! v originálu) a kompatibilní 404 odpověď. Fáze 2 přidává herní
 //! API routy ([`crate::routes`]) a server-status middleware.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::extract::{Request, State};
@@ -35,6 +37,11 @@ pub struct AppState {
     pub lobby_time: Arc<AtomicI64>,
     /// Stav serveru pro dashboard (global.running); false → 503 mimo dashboard.
     pub running: Arc<AtomicBool>,
+    /// Cesta ke config souboru pro dashboard (čtení/úprava konfigurace).
+    pub config_path: Arc<PathBuf>,
+    /// Přihlášení admin dashboardu: náhodný session token → čas vytvoření.
+    /// Cookie tedy neobsahuje samotný admin_key jako v originálu.
+    pub admin_sessions: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl AppState {
@@ -46,7 +53,14 @@ impl AppState {
             started_at: Instant::now(),
             lobby_time: Arc::new(AtomicI64::new(0)),
             running: Arc::new(AtomicBool::new(true)),
+            config_path: Arc::new(PathBuf::from("config.toml")),
+            admin_sessions: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn with_config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Arc::new(path);
+        self
     }
 }
 

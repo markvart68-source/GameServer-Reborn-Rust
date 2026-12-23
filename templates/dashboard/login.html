@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard | Login</title>
+<link rel="stylesheet" href="/dashboard/assets/dashboard.css">
+</head>
+<body>
+<main class="content-container"><div class="content-wrapper">
+<h1>Server Admin</h1>
+<form id="login-form">
+  <label for="key">Admin key</label>
+  <input type="password" id="key" name="key" autocomplete="current-password" required>
+  <button type="submit">Login</button>
+  <p id="msg" role="alert"></p>
+</form>
+</div></main>
+<script>
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const key = document.getElementById('key').value;
+  const res = await fetch('/dashboard/login', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key})
+  });
+  if (res.ok) { location.href = '/dashboard'; }
+  else { document.getElementById('msg').textContent = 'Invalid Key'; }
+});
+</script>
+</body>
+</html>

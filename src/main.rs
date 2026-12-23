@@ -41,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{}:{}", config.ip, config.listen_port)
         .parse()
         .with_context(|| format!("neplatná adresa {}:{}", config.ip, config.listen_port))?;
-    let state = AppState::new(config, db, sessions);
+    let state = AppState::new(config, db, sessions).with_config_path(config_path);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

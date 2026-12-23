@@ -1,0 +1,33 @@
+{% extends "userdash/base.html" %}
+{% block title %}Login{% endblock %}
+{% block content %}
+<h1>Login</h1>
+<form id="login-form">
+  <div class="dash-row"><label for="email">Email</label>
+  <input type="email" id="email" required></div>
+  <div class="dash-row"><label for="code">Verification code</label>
+  <input type="text" id="code" inputmode="numeric" required>
+  <button type="button" onclick="sendCode()">Send code</button></div>
+  <button type="submit">Login</button>
+  <p class="dash-msg" id="msg" role="alert"></p>
+</form>
+<p>No account yet? <a href="/userdash/signup">Sign up</a></p>
+{% endblock %}
+{% block scripts %}
+<script>
+async function sendCode(){
+  const email = document.getElementById('email').value;
+  const r = await api('/userdash/api/sendCode', {method:'POST', body: JSON.stringify({email})});
+  document.getElementById('msg').textContent = r.text;
+}
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = document.getElementById('email').value;
+  const code = document.getElementById('code').value;
+  const r = await api('/userdash/api/login', {method:'POST', body: JSON.stringify({email, code})});
+  if (r.ok) location.href = '/userdash';
+  else document.getElementById('msg').textContent =
+    (r.data && r.data.message) || r.text;
+});
+</script>
+{% endblock %}

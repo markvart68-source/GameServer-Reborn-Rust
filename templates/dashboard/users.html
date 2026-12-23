@@ -1,0 +1,54 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<h1>Users</h1>
+<div class="dash-row">
+  <input id="query" type="search" placeholder="Search name, email, MayhemId, UserId">
+  <button onclick="loadUsers(1)">Search</button>
+  <button onclick="loadUsers(page-1)">← Prev</button>
+  <span id="page-label"></span>
+  <button onclick="loadUsers(page+1)">Next →</button>
+  <span class="dash-msg" id="msg"></span>
+</div>
+<table class="dash-table"><thead><tr>
+<th>UserName</th><th>UserEmail</th><th>MayhemId</th><th>UserId</th><th>LastPlayedTime</th><th></th>
+</tr></thead><tbody id="users-body"></tbody></table>
+{% endblock %}
+{% block scripts %}
+<script>
+let page = 1;
+async function loadUsers(p){
+  page = Math.max(1, p);
+  const r = await api('/dashboard/api/users/get', {method:'POST', body: JSON.stringify({
+    page, pageSize: 10, query: document.getElementById('query').value})});
+  const body = document.getElementById('users-body');
+  if (!r.ok) { document.getElementById('msg').textContent = r.text; return; }
+  document.getElementById('page-label').textContent = 'Page ' + page;
+  body.innerHTML = r.data.data.map(u => `<tr>
+    <td>${esc(u.UserName)}</td><td>${esc(u.UserEmail)}</td><td>${esc(u.MayhemId)}</td>
+    <td>${esc(u.UserId)}</td><td>${esc(u.LastPlayedTime ?? '')}</td>
+    <td>
+      <button onclick="editUser('${esc(u.MayhemId)}')">Edit</button>
+      <button onclick="deleteUser('${esc(u.MayhemId)}')">Delete</button>
+    </td></tr>`).join('');
+}
+async function editUser(mayhemId){
+  const field = prompt('Field (UserName, UserEmail, MayhemId, UserId)');
+  if (!field) return;
+  const newValue = prompt('New value for ' + field);
+  if (newValue === null) return;
+  const r = await api('/dashboard/api/users/update', {method:'POST',
+    body: JSON.stringify({mayhemId, field, newValue})});
+  document.getElementById('msg').textContent = r.ok ? 'Updated' : r.text;
+  loadUsers(page);
+}
+async function deleteUser(mayhemId){
+  if (!confirm('Delete user ' + mayhemId + ' including save files?')) return;
+  const r = await api('/dashboard/api/users/delete', {method:'POST',
+    body: JSON.stringify({mayhemId})});
+  document.getElementById('msg').textContent = r.text;
+  loadUsers(page);
+}
+loadUsers(1);
+</script>
+{% endblock %}

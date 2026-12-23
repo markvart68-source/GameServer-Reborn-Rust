@@ -15,6 +15,8 @@ pub mod admin;
 pub mod common;
 pub mod connect;
 pub mod currency;
+pub mod dashboard;
+pub mod dashboard_api;
 pub mod event;
 pub mod friends;
 pub mod gameplay;
@@ -23,6 +25,7 @@ pub mod invitations;
 pub mod land;
 pub mod platform;
 pub mod telemetry;
+pub mod userdash;
 pub mod users;
 
 use std::sync::atomic::Ordering;
@@ -85,6 +88,9 @@ pub fn router() -> Router<AppState> {
         // Fáze 3: /probe, /connect/* a /proxy/identity/*
         .merge(connect::router())
         .nest("/proxy/identity", identity::router())
+        // Fáze 4: admin a user dashboardy
+        .nest("/dashboard", dashboard::router())
+        .nest("/userdash", userdash::router())
 }
 
 /// GET /mh/games/lobby/time – herní čas (event) jako XML.
@@ -108,3 +114,5 @@ async fn lobby_time(State(state): State<AppState>) -> Response {
 mod tests;
 #[cfg(test)]
 mod tests_auth;
+#[cfg(test)]
+mod tests_dashboard;

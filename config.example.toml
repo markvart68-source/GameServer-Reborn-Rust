@@ -1,7 +1,7 @@
 # GameServer-Reborn-Rust – ukázková konfigurace.
 # Zkopíruj jako config.toml a uprav. Klíče odpovídají config.json originálu
 # (setup.js), jen jsou v snake_case. Každou hodnotu lze přepsat proměnnou
-# prostředí GSR_<KLÍČ> (např. GSR_LISTEN_PORT=4242), port i přes LISTEN_PORT.
+# prostředí (např. GSR_LISTEN_PORT, GSR_ADMIN_KEY), port i přes LISTEN_PORT.
 
 verbose = true
 ip = "0.0.0.0"

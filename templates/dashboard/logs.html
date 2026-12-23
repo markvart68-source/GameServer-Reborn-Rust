@@ -1,0 +1,43 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Logs{% endblock %}
+{% block content %}
+<h1>Logs</h1>
+<div class="dash-row">
+  <label><input type="checkbox" id="log-autoscroll" checked> Autoscroll</label>
+  <label><input type="checkbox" id="log-autorefresh" checked onchange="toggleStream(this.checked)"> Live stream</label>
+  <button onclick="clearLogs()">Clear logs</button>
+  <span class="dash-msg" id="msg"></span>
+</div>
+<pre class="dash-pre" id="log-view">Loading…</pre>
+{% endblock %}
+{% block scripts %}
+<script>
+let source = null;
+function show(text){
+  const view = document.getElementById('log-view');
+  view.textContent = text;
+  if (document.getElementById('log-autoscroll').checked) view.scrollTop = view.scrollHeight;
+}
+async function loadLogs(){
+  const r = await api('/dashboard/api/logs?lines=500');
+  if (r.ok) show(r.data.data.join('\n'));
+  else document.getElementById('msg').textContent = r.text;
+}
+function toggleStream(on){
+  if (source) { source.close(); source = null; }
+  if (!on) return;
+  source = new EventSource('/dashboard/api/logs/stream');
+  source.onmessage = (e) => {
+    const view = document.getElementById('log-view');
+    const chunk = JSON.parse(e.data);
+    show(view.textContent === 'Loading…' ? chunk : view.textContent + '\n' + chunk);
+  };
+}
+async function clearLogs(){
+  const r = await api('/dashboard/api/logs/clear', {method:'POST', body:'{}'});
+  if (r.ok) show(r.data.data.join('\n'));
+  document.getElementById('msg').textContent = r.ok ? r.data.message : r.text;
+}
+loadLogs(); toggleStream(true);
+</script>
+{% endblock %}

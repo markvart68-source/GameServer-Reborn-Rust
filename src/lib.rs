@@ -8,6 +8,8 @@
 //! gameplay config, uživatelé, director/user platform, telemetrie.
 //! Fáze 3 · Auth a proxy: connect/token, probe, identity proxy,
 //! návštěvy přátel.
+//! Fáze 4 · Dashboardy: admin dashboard, user dashboard a
+//! dashboard API (askama šablony).
 
 pub mod app;
 pub mod config;

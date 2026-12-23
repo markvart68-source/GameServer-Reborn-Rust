@@ -252,6 +252,161 @@ impl Database {
         Ok(())
     }
 
+    // --- Dashboardy (Fáze 4) ---
+
+    /// Stránkovaný výpis uživatelů pro admin dashboard; `query`
+    /// filtruje LIKE přes jméno/e-mail/MayhemId/UserId jako originál.
+    pub fn list_users(
+        &self,
+        page: i64,
+        page_size: i64,
+        query: &str,
+    ) -> Result<Vec<UserRecord>, DbError> {
+        let offset = (page.max(1) - 1) * page_size.max(1);
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT MayhemId, UserId, UserName, UserEmail, UserCred,
+                    UserAccessToken, UserAccessCode, UserRefreshToken,
+                    SessionId, SessionKey, WholeLandToken,
+                    LandSavePath, CurrencySavePath, AdvertisingId, LastPlayedTime
+             FROM UserData
+             WHERE ?1 = '' OR UserName LIKE ?2 OR UserEmail LIKE ?2
+                OR MayhemId LIKE ?2 OR CAST(UserId AS TEXT) LIKE ?2
+             ORDER BY UserId LIMIT ?3 OFFSET ?4",
+        )?;
+        let like = format!("%{query}%");
+        let rows = stmt.query_map(params![query, like, page_size.max(1), offset], |row| {
+            Ok(UserRecord {
+                mayhem_id: row.get(0)?,
+                user_id: row.get(1)?,
+                user_name: row.get(2)?,
+                user_email: row.get(3)?,
+                user_cred: row.get(4)?,
+                user_access_token: row.get(5)?,
+                user_access_code: row.get(6)?,
+                user_refresh_token: row.get(7)?,
+                session_id: row.get(8)?,
+                session_key: row.get(9)?,
+                whole_land_token: row.get(10)?,
+                land_save_path: row.get(11)?,
+                currency_save_path: row.get(12)?,
+                advertising_id: row.get(13)?,
+                last_played_time: row.get(14)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    /// Update jednoho pole uživatele z admin dashboardu. `field` musí
+    /// být z allowlistu volajícího; tady se mapuje na pevný SQL.
+    pub fn update_user_field(
+        &self,
+        mayhem_id: &str,
+        field: &str,
+        new_value: &str,
+    ) -> Result<usize, DbError> {
+        let sql = match field {
+            "UserName" => "UPDATE UserData SET UserName = ?1 WHERE MayhemId = ?2",
+            "UserEmail" => "UPDATE UserData SET UserEmail = ?1 WHERE MayhemId = ?2",
+            "MayhemId" => "UPDATE UserData SET MayhemId = ?1 WHERE MayhemId = ?2",
+            "UserId" => "UPDATE UserData SET UserId = ?1 WHERE MayhemId = ?2",
+            _ => return Ok(0),
+        };
+        Ok(self.lock().execute(sql, params![new_value, mayhem_id])?)
+    }
+
+    pub fn delete_user_by_mayhem_id(&self, mayhem_id: &str) -> Result<usize, DbError> {
+        let conn = self.lock();
+        conn.execute(
+            "DELETE FROM Friends WHERE ownerMayhemId = ?1 OR friendMayhemId = ?1",
+            params![mayhem_id],
+        )?;
+        Ok(conn.execute(
+            "DELETE FROM UserData WHERE MayhemId = ?1",
+            params![mayhem_id],
+        )?)
+    }
+
+    pub fn update_username_by_token(&self, token: &str, username: &str) -> Result<usize, DbError> {
+        Ok(self.lock().execute(
+            "UPDATE UserData SET UserName = ?1 WHERE UserAccessToken = ?2",
+            params![username, token],
+        )?)
+    }
+
+    pub fn update_email_by_token(&self, token: &str, email: &str) -> Result<usize, DbError> {
+        Ok(self.lock().execute(
+            "UPDATE UserData SET UserEmail = ?1 WHERE UserAccessToken = ?2",
+            params![email, token],
+        )?)
+    }
+
+    /// Přátelé/pending seznamy pro user dashboard (join s UserData).
+    pub fn dashboard_friends(
+        &self,
+        owner_mayhem_id: &str,
+        status: &str,
+        inbound: bool,
+    ) -> Result<Vec<UserRecord>, DbError> {
+        let conn = self.lock();
+        let sql = if inbound {
+            "SELECT u.MayhemId, u.UserId, u.UserName, u.UserEmail, u.UserCred,
+                    u.UserAccessToken, u.UserAccessCode, u.UserRefreshToken,
+                    u.SessionId, u.SessionKey, u.WholeLandToken,
+                    u.LandSavePath, u.CurrencySavePath, u.AdvertisingId, u.LastPlayedTime
+             FROM UserData u WHERE u.MayhemId IN (
+                SELECT ownerMayhemId FROM Friends
+                WHERE friendMayhemId = ?1 AND status = ?2)"
+        } else {
+            "SELECT u.MayhemId, u.UserId, u.UserName, u.UserEmail, u.UserCred,
+                    u.UserAccessToken, u.UserAccessCode, u.UserRefreshToken,
+                    u.SessionId, u.SessionKey, u.WholeLandToken,
+                    u.LandSavePath, u.CurrencySavePath, u.AdvertisingId, u.LastPlayedTime
+             FROM UserData u WHERE u.MayhemId IN (
+                SELECT friendMayhemId FROM Friends
+                WHERE ownerMayhemId = ?1 AND status = ?2)"
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(params![owner_mayhem_id, status], |row| {
+            Ok(UserRecord {
+                mayhem_id: row.get(0)?,
+                user_id: row.get(1)?,
+                user_name: row.get(2)?,
+                user_email: row.get(3)?,
+                user_cred: row.get(4)?,
+                user_access_token: row.get(5)?,
+                user_access_code: row.get(6)?,
+                user_refresh_token: row.get(7)?,
+                session_id: row.get(8)?,
+                session_key: row.get(9)?,
+                whole_land_token: row.get(10)?,
+                land_save_path: row.get(11)?,
+                currency_save_path: row.get(12)?,
+                advertising_id: row.get(13)?,
+                last_played_time: row.get(14)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    /// Hledání uživatele podle části jména (case-insensitive) pro
+    /// friend search; vylučuje hledajícího.
+    pub fn search_user_by_name(
+        &self,
+        username: &str,
+        exclude_mayhem_id: &str,
+    ) -> Result<Option<UserRecord>, DbError> {
+        self.query_user(
+            "SELECT MayhemId, UserId, UserName, UserEmail, UserCred,
+                    UserAccessToken, UserAccessCode, UserRefreshToken,
+                    SessionId, SessionKey, WholeLandToken,
+                    LandSavePath, CurrencySavePath, AdvertisingId, LastPlayedTime
+             FROM UserData
+             WHERE LOWER(UserName) LIKE LOWER(?1) AND MayhemId != ?2 LIMIT 1",
+            params![format!("%{username}%"), exclude_mayhem_id],
+        )
+    }
+
     // --- Přátelé a pozvánky (tabulka Friends) ---
 
     pub fn accepted_friends_count(&self, owner_mayhem_id: &str) -> Result<i64, DbError> {

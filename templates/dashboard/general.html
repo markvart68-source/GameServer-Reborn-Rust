@@ -1,0 +1,38 @@
+{% extends "dashboard/base.html" %}
+{% block title %}General{% endblock %}
+{% block content %}
+<h1>General</h1>
+<div class="stats-grid">
+  <div class="stat-card"><div class="stat-content">
+    <div class="stat-label">Status</div><div class="stat-value" id="status-div">Loading…</div>
+  </div></div>
+  <div class="stat-card"><div class="stat-content">
+    <div class="stat-label">Uptime (s)</div><div class="stat-value" id="uptime-div">Loading…</div>
+  </div></div>
+  <div class="stat-card"><div class="stat-content">
+    <div class="stat-label">Connected users</div><div class="stat-value" id="connected-div">Loading…</div>
+  </div></div>
+</div>
+<div class="dash-row">
+  <button onclick="setRunning(true)">Start server</button>
+  <button onclick="setRunning(false)">Stop server</button>
+  <span class="dash-msg" id="msg"></span>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+async function loadStats(){
+  const r = await api('/dashboard/api/general/statistics');
+  if (!r.ok) { document.getElementById('msg').textContent = r.text; return; }
+  document.getElementById('status-div').textContent = r.data.status;
+  document.getElementById('uptime-div').textContent = Math.floor(r.data.uptime);
+  document.getElementById('connected-div').textContent = r.data.connectedUsers;
+}
+async function setRunning(start){
+  const r = await api('/dashboard/api/general/' + (start ? 'start' : 'stop'), {method:'POST', body:'{}'});
+  document.getElementById('msg').textContent = r.text;
+  loadStats();
+}
+loadStats(); setInterval(loadStats, 5000);
+</script>
+{% endblock %}

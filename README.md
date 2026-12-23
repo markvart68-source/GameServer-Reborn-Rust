@@ -11,7 +11,7 @@ Původní projekt i tato verze jsou pod licencí **GPL-3.0** (viz `LICENSE`).
 | 1 · Jádro | vstupní bod (tokio+axum), konfigurace (config.toml), databáze uživatelů (SQLite WAL), protobuf zprávy (prost), logování (tracing), sessions | ✅ hotovo |
 | 2 · Herní API | land, přátelé, pozvánky, měna, eventy, admin akce, gameplay/client config, uživatelé a statistiky, director/user platform, telemetrie a tracking | ✅ hotovo |
 | 3 · Auth a proxy | connect/token, probe, identity proxy, návštěvy přátel | ✅ hotovo |
-| 4 · Dashboardy | admin + user dashboard | ⏳ |
+| 4 · Dashboardy | admin dashboard, user dashboard a dashboard API (askama šablony, zabezpečené admin přihlášení) | ✅ hotovo |
 | 5 · Provoz | zálohy, DLC, e-maily, metriky | ⏳ |
 
 ## Spuštění
@@ -25,8 +25,8 @@ cargo run --release
 Při prvním startu se vytvoří `config.toml` s vygenerovaným `admin_key`
 a databáze `data/users.db` (schéma kompatibilní s originálem, takže jde
 použít i existující databázi). Ukázka konfigurace je v `config.example.toml`;
-hodnoty lze přepsat proměnnými prostředí `GSR_*` (port i přes `LISTEN_PORT`
-jako v originálu). Cestu ke konfiguraci lze předat jako argument:
+vybrané hodnoty lze přepsat proměnnými prostředí `GSR_*` (port i přes
+`LISTEN_PORT` jako v originálu). Cestu ke konfiguraci lze předat jako argument:
 `cargo run --release -- moje-config.toml`.
 
 Server standardně naslouchá na portu 4242:
@@ -50,6 +50,14 @@ Server standardně naslouchá na portu 4242:
   `geoagerequirements`, `progreg/code`, `links`,
   `invitations/inbound|outbound`, `invitations`,
   `friends/inviteFriend|confirmInvitation|deleteFriend`
+- Admin dashboard na `/dashboard` (general, event, users, players,
+  savefiles, backups, config, logs) a jeho JSON API pod
+  `/dashboard/api/...`; přihlášení klíčem `admin_key` z konfigurace
+- User dashboard na `/userdash` (registrace a přihlášení e-mailem
+  s ověřovacím kódem, změna jména/e-mailu, import/export města,
+  správa přátel, smazání účtu) a API pod `/userdash/api/...`
+  (sdílené dashboard API je jako v originálu mountované pod oběma
+  prefixy)
 
 Herní JSON konfigurace se čtou z `configs/` a directions z
 `directions/` (cesty lze změnit v config.toml klíči
@@ -104,9 +112,10 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   přítele a POST event; souhrn akcí plní `allFriendActionsCount`.
 - Chybějící `response_type`, neznámý `grant_type` a chybějící
   Authorization hlavička vrací 400 (originál spadl/neodpověděl).
-- Admin routy (`/mh/games/admin/...`) jsou jako v originálu bez
-  autentizace – nevystavuj server do veřejného internetu, dokud
-  nebude Fáze 4.
+- Admin routy (`/mh/games/admin/resetTimers/...` a
+  `admin/inspectLand/...`) už nejsou veřejné jako v originálu:
+  vyžadují admin session z dashboardu, hlavičku `x-admin-key`,
+  případně kompatibilní cookie `adminKey` se správným klíčem.
 - Vědomé opravy bugů originálu: currency používá `starting_donuts`
   i v GET (originál četl neexistující `initialDonutAmount`),
   extraLandUpdate pracuje s právě odvozenou cestou k měně (originál
@@ -116,3 +125,52 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
 - `inspectLand` převádí LandMessage na JSON přes prost-reflect;
   nenastavená optional skalární pole se na rozdíl od protobufjs
   `defaults: true` vynechávají.
+
+
+## Dashboardy a zabezpečení (Fáze 4)
+
+- Šablony jsou vlastní, čisté askama 0.16 šablony v `templates/`
+  (ne pixelová kopie Pug originálu); původní CSS, `events.json`
+  a obrázek user dashboardu jsou převzaté pod GPL-3.0 v `assets/`
+  a vložené do binárky. Cesty `/dashboard`, `/userdash` a tvary
+  většiny JSON odpovědí zůstávají kompatibilní s originálem.
+- Admin login porovnává `admin_key` v konstantním čase. Cookie
+  `adminSession` obsahuje jen náhodný server-side session token
+  (platnost 48 h), ne samotný klíč jako v originálu; je HttpOnly
+  a SameSite=Strict. Pro API klienty zůstává kompatibilita přes
+  hlavičku `x-admin-key` a původní cookie `adminKey`. Prázdný
+  `admin_key` nepustí nikoho. Logout session na serveru ruší.
+- User dashboard používá cookie `userToken` s `UserAccessToken`
+  hráče (HttpOnly, SameSite=Strict) jako originál. Ověřovací kód
+  se při loginu kontroluje, když je zapnuté SMTP **nebo** TSTO API
+  (originál při samotném TSTO kód nekontroloval); odeslání kódu
+  znovu používá funkce z identity proxy Fáze 3. Když není zapnuté
+  ani jedno, kód se neposílá ani nekontroluje jako v originálu –
+  pro veřejný provoz proto SMTP nebo TSTO API zapni. Širší
+  e-mailová funkcionalita zůstává ve Fázi 5.
+- Cookies nemají příznak `Secure`, aby dashboard fungoval i lokálně
+  přes HTTP. Při veřejném provozu server postav za HTTPS
+  (reverse proxy) a `admin_key` drž v tajnosti; CORS zůstává
+  permisivní kvůli hernímu klientovi jako v originálu.
+- Konfigurace v dashboardu používá snake_case klíče TOML
+  konfigurace (originál měl camelCase JSON). `GET
+  /dashboard/api/config/get` nikdy nevrací tajemství (`admin_key`,
+  `jwt_secret`, `tsto_api_key`, `smtp_pass` jsou prázdné) a update
+  prázdnou hodnotu tajemství chápe jako „ponechat“. Mění se jen
+  známé klíče v config souboru; běžící proces se nepřenačítá,
+  změny platí po restartu (tlačítko restartu spouští stejnou
+  binárku se stejnými argumenty jako originál).
+- Zálohy patří do Fáze 5: dashboard umí vypsat existující zálohy
+  z metadat v `backup_directory`, ale create/delete/restore vrací
+  `501` s jasnou hláškou o Fázi 5. Logy čtou/streamují/mažou
+  soubor `latest.log` v pracovním adresáři jako originál, ale
+  tracing do něj zatím nezapisuje – zápis a rotace logu jsou
+  provozní část Fáze 5.
+- Další vědomé odchylky: `friends/debug/all-users` vyžaduje admina
+  (originál přijímal jakýkoli neověřený token), mazání měst/účtů
+  validuje MayhemId proti path traversal, smazání uživatele maže
+  i řádky přátelství v obou směrech, `event/set` vrací odpověď
+  jen jednou (originál měl double-response bug) a
+  `general/statistics.connectedUsers` počítá aktivní herní
+  sessions. `players/count` zůstává veřejný jako v originálu,
+  vrací ale jen počet aktivních hráčů.

@@ -1,0 +1,49 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Config{% endblock %}
+{% block content %}
+<h1>Configuration</h1>
+<p>Changes are written to the config file and take effect after a restart.
+Secret values are never shown; leave them empty to keep the current value.</p>
+<form id="config-form"></form>
+<div class="dash-row">
+  <button onclick="saveConfig()">Save config</button>
+  <button onclick="restartServer()">Restart server</button>
+  <span class="dash-msg" id="msg"></span>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let current = {};
+async function loadConfig(){
+  const r = await api('/dashboard/api/config/get');
+  if (!r.ok) { document.getElementById('msg').textContent = r.text; return; }
+  current = r.data;
+  const form = document.getElementById('config-form');
+  form.innerHTML = Object.entries(current).map(([k, v]) => {
+    const type = typeof v === 'boolean' ? 'checkbox' : (typeof v === 'number' ? 'number' : 'text');
+    const checked = v === true ? 'checked' : '';
+    const value = typeof v === 'boolean' ? '' : esc(v);
+    return `<div class="dash-row"><label for="cfg-${esc(k)}">${esc(k)}</label>
+      <input id="cfg-${esc(k)}" data-key="${esc(k)}" type="${type}" value="${value}" ${checked}></div>`;
+  }).join('');
+}
+async function saveConfig(){
+  const updates = {};
+  for (const input of document.querySelectorAll('#config-form input')) {
+    const k = input.dataset.key;
+    if (input.type === 'checkbox') updates[k] = input.checked;
+    else if (input.type === 'number') updates[k] = Number(input.value);
+    else if (input.value !== '' || current[k] === '') updates[k] = input.value;
+  }
+  const r = await api('/dashboard/api/config/update', {method:'POST', body: JSON.stringify(updates)});
+  document.getElementById('msg').textContent = r.text;
+  loadConfig();
+}
+async function restartServer(){
+  if (!confirm('Restart the server now?')) return;
+  const r = await api('/dashboard/api/config/restart', {method:'POST', body:'{}'});
+  document.getElementById('msg').textContent = r.text;
+}
+loadConfig();
+</script>
+{% endblock %}

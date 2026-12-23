@@ -318,7 +318,7 @@ async fn progreg_code(State(state): State<AppState>, headers: HeaderMap, body: B
     (StatusCode::OK, "").into_response()
 }
 
-async fn send_code_via_tsto(state: &AppState, email: &str) {
+pub(crate) async fn send_code_via_tsto(state: &AppState, email: &str) {
     let client = reqwest::Client::new();
     let result = client
         .post("https://api.tsto.app/api/auth/sendCode")
@@ -353,7 +353,7 @@ async fn send_code_via_tsto(state: &AppState, email: &str) {
     }
 }
 
-async fn send_code_via_smtp(state: &AppState, email: &str) {
+pub(crate) async fn send_code_via_smtp(state: &AppState, email: &str) {
     use lettre::message::header::ContentType;
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};

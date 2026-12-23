@@ -1,0 +1,26 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Players{% endblock %}
+{% block content %}
+<h1>Players</h1>
+<p id="stats">Loading…</p>
+<table class="dash-table"><thead><tr>
+<th>Username</th><th>UserId</th><th>MayhemId</th><th>Seconds active</th><th>Visiting</th>
+</tr></thead><tbody id="players-table"></tbody></table>
+{% endblock %}
+{% block scripts %}
+<script>
+async function loadPlayers(){
+  const r = await api('/dashboard/api/players/current');
+  const body = document.getElementById('players-table');
+  if (!r.ok) { body.innerHTML = '<tr><td colspan="5">Error loading data</td></tr>'; return; }
+  const players = r.data.data.players;
+  document.getElementById('stats').textContent =
+    'Active: ' + r.data.data.statistics.totalActive;
+  body.innerHTML = players.length ? players.map(p => `<tr>
+    <td>${esc(p.username)}</td><td>${esc(p.userId)}</td><td>${esc(p.mayhemId)}</td>
+    <td>${esc(p.secondsActive)}</td><td>${esc(p.visitingFriendId ?? '')}</td></tr>`).join('')
+    : '<tr><td colspan="5">No players currently online</td></tr>';
+}
+loadPlayers(); setInterval(loadPlayers, 5000);
+</script>
+{% endblock %}

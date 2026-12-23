@@ -1,18 +1,19 @@
 //! Modul 12 · Admin herní akce.
 //!
 //! Náhrada za `src/routes/mhRoutes/games/admin.controller.js`.
-//! Stejně jako originál bez autentizace – zabezpečení dashboardu
-//! a admin klíče řeší až Fáze 4; routy proto zatím nenechávej
-//! vystavené do veřejného internetu.
+//! Od Fáze 4 chráněno admin přihlášením (session cookie z admin
+//! dashboardu, případně hlavička `x-admin-key`); originál tyto
+//! routy nechával bez autentizace.
 
 use axum::Router;
 use axum::extract::{Path as AxumPath, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use prost::Message;
 
 use super::common::{OK_RESOURCES_XML, blocking, xml_response};
+use super::dashboard::{admin_unauthorized, is_admin};
 use crate::app::AppState;
 use crate::proto::data;
 
@@ -37,7 +38,11 @@ fn land_save_path(state: &AppState, mayhem_id: &str) -> Result<Option<String>, R
 async fn reset_timers(
     State(state): State<AppState>,
     AxumPath(mayhem_id): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
     blocking(move || {
         let save_path = match land_save_path(&state, &mayhem_id) {
             Ok(Some(path)) => path,
@@ -91,7 +96,11 @@ async fn reset_timers(
 async fn inspect_land(
     State(state): State<AppState>,
     AxumPath(mayhem_id): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
     blocking(move || {
         let save_path = match land_save_path(&state, &mayhem_id) {
             Ok(Some(path)) => path,

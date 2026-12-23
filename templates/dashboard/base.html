@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard | {% block title %}General{% endblock %}</title>
+<link rel="stylesheet" href="/dashboard/assets/dashboard.css">
+<style>
+  .dash-table{width:100%;border-collapse:collapse}.dash-table td,.dash-table th{padding:.4rem .6rem;text-align:left}
+  .dash-row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.5rem 0}
+  .dash-msg{min-height:1.2em}.dash-pre{white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto}
+  input,select,button{padding:.4rem .6rem}
+</style>
+</head>
+<body>
+<nav class="sidebar">
+  <div class="sidebar-header"><h1>Server Admin</h1></div>
+  <ul class="navbar">
+    <li class="navbar-item"><a href="/dashboard"><span>General</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/event"><span>Event</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/users"><span>Users</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/players"><span>Players</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/savefiles"><span>Savefiles</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/backups"><span>Backups</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/config"><span>Config</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/logs"><span>Logs</span></a></li>
+  </ul>
+  <button class="logout-button" onclick="adminLogout()"><span>Logout</span></button>
+</nav>
+<main class="content-container"><div class="content-wrapper">
+{% block content %}{% endblock %}
+</div></main>
+<script>
+async function api(path, opts) {
+  const res = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
+  const text = await res.text();
+  let data = null; try { data = JSON.parse(text); } catch(e) {}
+  return {status: res.status, ok: res.ok, text, data};
+}
+function esc(s){return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function adminLogout(){
+  await fetch('/dashboard/logout', {method:'POST'});
+  location.href = '/dashboard';
+}
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

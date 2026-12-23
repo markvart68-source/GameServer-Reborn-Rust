@@ -1,0 +1,403 @@
+//! Modul 22 · User dashboard.
+//!
+//! Náhrada za `src/routes/dashboardRoutes/userdash.controller.js`
+//! a Pug šablony `views/user-dashboard` (askama šablony
+//! v `templates/userdash/`). Cesty kompatibilní: `/userdash`,
+//! `/userdash/login`, `/userdash/signup` a `/userdash/api/*`
+//! (sdílené dashboard API včetně friends se mountuje také sem).
+//!
+//! Přihlášení: e-mail + ověřovací kód (cookie `userToken`
+//! s `UserAccessToken`, HttpOnly, SameSite=Strict). Odchylka od
+//! originálu: kód se kontroluje, když je zapnuté SMTP **nebo**
+//! TSTO API (originál při samotném TSTO kód nekontroloval).
+//! Bez obojího se kód neposílá ani nekontroluje, jako v originálu
+//! – pro veřejný provoz proto SMTP/TSTO zapněte.
+
+use askama::Template;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Multipart, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use rand::RngExt;
+use serde_json::{Value, json};
+
+use super::common::blocking;
+use super::dashboard::cookie_value;
+use super::dashboard_api::{export_town_file, read_town_upload, write_town_file};
+use crate::app::AppState;
+use crate::db::UserRecord;
+
+const USER_TOKEN_MAX_AGE: u64 = 48 * 3600;
+
+fn render<T: Template>(template: T) -> Response {
+    match template.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(err) => {
+            tracing::error!(%err, "render userdash šablony selhal");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "userdash/userdash.html")]
+struct UserdashPage;
+
+#[derive(Template)]
+#[template(path = "userdash/login.html")]
+struct LoginPage;
+
+#[derive(Template)]
+#[template(path = "userdash/signup.html")]
+struct SignupPage;
+
+#[derive(Template)]
+#[template(path = "userdash/unauthed.html")]
+struct UnauthedPage;
+
+fn json_body(body: &Bytes) -> Value {
+    serde_json::from_slice(body).unwrap_or_else(|_| json!({}))
+}
+
+fn str_field(body: &Value, name: &str) -> Option<String> {
+    body.get(name)
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+}
+
+fn user_from_cookie(state: &AppState, headers: &HeaderMap) -> Option<UserRecord> {
+    let token = cookie_value(headers, "userToken")?;
+    state.db.user_by_access_token(&token).ok().flatten()
+}
+
+async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    blocking(move || {
+        if user_from_cookie(&state, &headers).is_some() {
+            render(UserdashPage)
+        } else {
+            render(UnauthedPage)
+        }
+    })
+    .await
+}
+
+async fn login_page() -> Response {
+    render(LoginPage)
+}
+
+async fn signup_page() -> Response {
+    render(SignupPage)
+}
+
+async fn signup(State(state): State<AppState>, body: Bytes) -> Response {
+    let body = json_body(&body);
+    let Some(email) = str_field(&body, "email") else {
+        return (StatusCode::BAD_REQUEST, "Missing field: email").into_response();
+    };
+    blocking(move || {
+        if matches!(state.db.user_by_email(&email), Ok(Some(_))) {
+            return (StatusCode::BAD_REQUEST, "Email already in use").into_response();
+        }
+        let (user_id, mayhem_id) = match state
+            .db
+            .next_user_ids(state.config.starting_uid, &state.config.starting_mid)
+        {
+            Ok(ids) => ids,
+            Err(err) => {
+                tracing::error!(%err, "signup: přidělení ID selhalo");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+            }
+        };
+        let local = email.split('@').next().unwrap_or("player").to_lowercase();
+        let suffix: u16 = rand::rng().random();
+        let user = UserRecord {
+            mayhem_id: Some(mayhem_id),
+            user_id: Some(user_id),
+            user_name: Some(format!("{local}_{suffix:04x}")),
+            user_email: Some(email),
+            user_access_token: Some(super::connect::generate_token("AT", user_id)),
+            user_access_code: Some(super::connect::generate_token("AC", user_id)),
+            ..Default::default()
+        };
+        match state.db.insert_user(&user) {
+            Ok(()) => (StatusCode::OK, "User created successfully").into_response(),
+            Err(err) => {
+                let message = err.to_string();
+                if message.contains("UNIQUE constraint failed") {
+                    (StatusCode::BAD_REQUEST, "Email already in use").into_response()
+                } else {
+                    tracing::error!(%err, "signup: vložení uživatele selhalo");
+                    (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+                }
+            }
+        }
+    })
+    .await
+}
+
+async fn login(State(state): State<AppState>, body: Bytes) -> Response {
+    let body = json_body(&body);
+    let Some(email) = str_field(&body, "email") else {
+        return (StatusCode::BAD_REQUEST, "Missing field: email").into_response();
+    };
+    let code = body.get("code").and_then(|v| match v {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    });
+    let Some(code) = code else {
+        return (StatusCode::BAD_REQUEST, "Missing field: code").into_response();
+    };
+    let check_code = state.config.use_smtp || state.config.use_tsto_api;
+    blocking(move || {
+        let user = match state.db.user_by_email(&email) {
+            Ok(Some(user)) => user,
+            _ => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(json!({"message": "No users found with that email"})),
+                )
+                    .into_response();
+            }
+        };
+        if check_code {
+            let expected = user.user_cred.map(|c| c.to_string());
+            if expected.as_deref() != Some(code.trim()) {
+                return (StatusCode::BAD_REQUEST, "Invalid code").into_response();
+            }
+        }
+        let token = user.user_access_token.clone().unwrap_or_default();
+        (
+            StatusCode::OK,
+            [(
+                header::SET_COOKIE,
+                format!(
+                    "userToken={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={USER_TOKEN_MAX_AGE}"
+                ),
+            )],
+            "Logged you in",
+        )
+            .into_response()
+    })
+    .await
+}
+
+async fn logout() -> Response {
+    (
+        StatusCode::OK,
+        [(
+            header::SET_COOKIE,
+            "userToken=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_owned(),
+        )],
+        "Logged you out",
+    )
+        .into_response()
+}
+
+async fn send_code(State(state): State<AppState>, body: Bytes) -> Response {
+    let body = json_body(&body);
+    let Some(email) = str_field(&body, "email") else {
+        return (StatusCode::BAD_REQUEST, "Missing field: email").into_response();
+    };
+    let exists = {
+        let db = state.db.clone();
+        let email = email.clone();
+        tokio::task::spawn_blocking(move || matches!(db.user_by_email(&email), Ok(Some(_))))
+            .await
+            .unwrap_or(false)
+    };
+    if !exists {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Could not find a user with the email",
+        )
+            .into_response();
+    }
+    if state.config.use_tsto_api {
+        super::identity::send_code_via_tsto(&state, &email).await;
+    } else if state.config.use_smtp {
+        super::identity::send_code_via_smtp(&state, &email).await;
+    }
+    // Překlep originálu zachován kvůli kompatibilitě.
+    (StatusCode::OK, "Sendt code").into_response()
+}
+
+async fn get_account_info(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    blocking(move || match user_from_cookie(&state, &headers) {
+        Some(user) => axum::Json(json!({
+            "username": user.user_name,
+            "email": user.user_email,
+        }))
+        .into_response(),
+        None => (StatusCode::BAD_REQUEST, "No user found with that token").into_response(),
+    })
+    .await
+}
+
+async fn change_username(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let body = json_body(&body);
+    let Some(username) = str_field(&body, "username") else {
+        return (StatusCode::BAD_REQUEST, "Missing field: username").into_response();
+    };
+    blocking(move || {
+        let Some(token) = cookie_value(&headers, "userToken") else {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        };
+        if user_from_cookie(&state, &headers).is_none() {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        }
+        match state.db.update_username_by_token(&token, &username) {
+            Ok(_) => (StatusCode::OK, "Updated username").into_response(),
+            Err(err) => {
+                if err.to_string().contains("UNIQUE constraint failed") {
+                    (StatusCode::BAD_REQUEST, "Username already in use").into_response()
+                } else {
+                    tracing::error!(%err, "changeUsername selhal");
+                    (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+                }
+            }
+        }
+    })
+    .await
+}
+
+async fn change_email(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let body = json_body(&body);
+    let Some(email) = str_field(&body, "email") else {
+        return (StatusCode::BAD_REQUEST, "Missing field: email").into_response();
+    };
+    blocking(move || {
+        let Some(token) = cookie_value(&headers, "userToken") else {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        };
+        if user_from_cookie(&state, &headers).is_none() {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        }
+        match state.db.update_email_by_token(&token, &email) {
+            Ok(_) => (StatusCode::OK, "Updated email").into_response(),
+            Err(err) => {
+                if err.to_string().contains("UNIQUE constraint failed") {
+                    (StatusCode::BAD_REQUEST, "Email already in use").into_response()
+                } else {
+                    tracing::error!(%err, "changeEmail selhal");
+                    (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+                }
+            }
+        }
+    })
+    .await
+}
+
+async fn delete_account(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    blocking(move || {
+        let Some(user) = user_from_cookie(&state, &headers) else {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        };
+        let mayhem_id = user.mayhem_id.clone().unwrap_or_default();
+        if let Err(err) = state.db.delete_user_by_mayhem_id(&mayhem_id) {
+            tracing::error!(%err, "deleteAccount selhal");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+        }
+        let safe = !mayhem_id.is_empty()
+            && mayhem_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if safe {
+            let dir = state.config.data_directory.join(&mayhem_id);
+            if dir.exists()
+                && let Err(err) = std::fs::remove_dir_all(&dir)
+            {
+                tracing::warn!(%err, ?dir, "smazání dat účtu selhalo");
+            }
+        }
+        (
+            StatusCode::OK,
+            [(
+                header::SET_COOKIE,
+                "userToken=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_owned(),
+            )],
+            "Deleted user",
+        )
+            .into_response()
+    })
+    .await
+}
+
+async fn upload_town(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Response {
+    let (_fields, town) = match read_town_upload(multipart).await {
+        Ok(result) => result,
+        Err(response) => return response,
+    };
+    let Some(bytes) = town else {
+        return (StatusCode::BAD_REQUEST, "No town uploaded").into_response();
+    };
+    blocking(move || {
+        let Some(user) = user_from_cookie(&state, &headers) else {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        };
+        let mayhem_id = user.mayhem_id.clone().unwrap_or_default();
+        let path = match user.land_save_path.as_deref().filter(|p| !p.is_empty()) {
+            Some(path) => std::path::PathBuf::from(path),
+            None => {
+                let path = state
+                    .config
+                    .data_directory
+                    .join(&mayhem_id)
+                    .join(format!("{mayhem_id}.land"));
+                let _ = state
+                    .db
+                    .update_land_save_path(&mayhem_id, &path.to_string_lossy());
+                path
+            }
+        };
+        match write_town_file(&path, &bytes) {
+            Ok(()) => (StatusCode::OK, "Town uploaded").into_response(),
+            Err(response) => response,
+        }
+    })
+    .await
+}
+
+async fn export_town(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    blocking(move || {
+        let Some(user) = user_from_cookie(&state, &headers) else {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        };
+        match user.land_save_path.as_deref().filter(|p| !p.is_empty()) {
+            Some(path) => export_town_file(std::path::Path::new(path)),
+            None => (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response(),
+        }
+    })
+    .await
+}
+
+pub fn router() -> Router<AppState> {
+    let account_api = Router::new()
+        .route("/signup", post(signup))
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/sendCode", post(send_code))
+        .route("/getAccountInfo", get(get_account_info))
+        .route("/changeUsername", post(change_username))
+        .route("/changeEmail", post(change_email))
+        .route("/deleteAccount", post(delete_account))
+        .route("/uploadTown", post(upload_town))
+        .route("/exportTown", get(export_town))
+        .layer(axum::extract::DefaultBodyLimit::max(52_428_800));
+    Router::new()
+        .route("/", get(index))
+        .route("/login", get(login_page))
+        .route("/signup", get(signup_page))
+        .nest("/api", super::dashboard_api::router().merge(account_api))
+}

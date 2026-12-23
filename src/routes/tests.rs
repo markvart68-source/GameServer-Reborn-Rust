@@ -49,6 +49,7 @@ fn fixture() -> Fixture {
         configs_directory: manifest.join("configs"),
         directions_directory: manifest.join("directions"),
         starting_donuts: 25,
+        admin_key: "test-admin-key".to_owned(),
         ..Config::default()
     };
 
@@ -105,6 +106,26 @@ async fn call(
         .oneshot(builder.body(body.into()).unwrap())
         .await
         .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, bytes.to_vec())
+}
+
+async fn call_admin(
+    app: &AppService,
+    method: &str,
+    uri: &str,
+    body: impl Into<Body>,
+) -> (StatusCode, Vec<u8>) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-admin-key", "test-admin-key")
+        .body(body.into())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -667,12 +688,21 @@ async fn users_and_admin() {
     assert_eq!(status, StatusCode::OK);
     assert!(text(&body).contains("<URI>/users/111</URI>"));
 
-    // Admin inspect + reset timerů.
-    let (status, body) = call(
+    // Admin inspect + reset timerů; bez klíče odmítnuto.
+    let (status, _) = call(
         &fx.app,
         "GET",
         "/mh/games/admin/inspectLand/111",
         None,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, body) = call_admin(
+        &fx.app,
+        "GET",
+        "/mh/games/admin/inspectLand/111",
         Body::empty(),
     )
     .await;
@@ -682,22 +712,20 @@ async fn users_and_admin() {
     assert_eq!(json["friendData"]["name"], "Homer");
     assert_eq!(json["full"]["id"], "111");
 
-    let (status, body) = call(
+    let (status, body) = call_admin(
         &fx.app,
         "POST",
         "/mh/games/admin/resetTimers/111",
-        None,
         Body::empty(),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&body).contains("<URI>OK</URI>"));
 
-    let (status, body) = call(
+    let (status, body) = call_admin(
         &fx.app,
         "GET",
         "/mh/games/admin/inspectLand/111",
-        None,
         Body::empty(),
     )
     .await;
@@ -706,11 +734,10 @@ async fn users_and_admin() {
     assert_eq!(json["allFriendActionsCount"]["time"], "0");
     assert_eq!(json["allFriendActionsCount"]["count"], 0);
 
-    let (status, _) = call(
+    let (status, _) = call_admin(
         &fx.app,
         "GET",
         "/mh/games/admin/inspectLand/999",
-        None,
         Body::empty(),
     )
     .await;

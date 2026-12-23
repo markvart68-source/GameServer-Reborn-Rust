@@ -2,7 +2,7 @@
 name = "gameserver-reborn"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "GPL-3.0-only"
 description = "Vlastní Rust verze GameServer-Reborn (soukromý server pro The Simpsons: Tapped Out) bez Node.js"
 
@@ -12,8 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
-axum = "0.8"
+askama = "0.16"
+axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.23"
+futures-core = "0.3"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
 prost = "0.14"

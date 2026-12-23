@@ -1,0 +1,23 @@
+{% extends "userdash/base.html" %}
+{% block title %}Sign up{% endblock %}
+{% block content %}
+<h1>Sign up</h1>
+<form id="signup-form">
+  <div class="dash-row"><label for="email">Email</label>
+  <input type="email" id="email" required></div>
+  <button type="submit">Create account</button>
+  <p class="dash-msg" id="msg" role="alert"></p>
+</form>
+<p>Already have an account? <a href="/userdash/login">Login</a></p>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('signup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = document.getElementById('email').value;
+  const r = await api('/userdash/api/signup', {method:'POST', body: JSON.stringify({email})});
+  if (r.ok) location.href = '/userdash/login';
+  else document.getElementById('msg').textContent = r.text;
+});
+</script>
+{% endblock %}
