@@ -1,0 +1,45 @@
+# Changelog
+
+## v0.1.0-alpha.1 — 2026-12-23
+
+První alpha vydání vlastní verze GameServer-Reborn přepsané do Rustu bez
+Node.js. Přepis je kompletní (27/27 modulů originálu v 5 fázích):
+
+- **Fáze 1 · Jádro** — tokio + axum server, `config.toml`, SQLite databáze
+  uživatelů (WAL, schéma kompatibilní s originálem), protobuf zprávy (prost),
+  logování (tracing), sessions.
+- **Fáze 2 · Herní API** — land, přátelé, pozvánky, měna a odměny, eventy,
+  admin herní akce, gameplay/client config, uživatelé a statistiky,
+  director/user platform, telemetrie a tracking.
+- **Fáze 3 · Auth a proxy** — connect/token přihlášení (tokeny jako originál,
+  id_token jako HS256 JWT), probe, identity proxy, sledování návštěv přátel.
+- **Fáze 4 · Dashboardy** — admin dashboard na `/dashboard`, user dashboard
+  na `/userdash` a sdílené dashboard API; zabezpečené admin přihlášení přes
+  `admin_key` a server-side session cookie.
+- **Fáze 5 · Provoz** — zálohy (ZIP + metadata, plánovač, rotace, bezpečná
+  obnova), cache souborů a DLC, e-mailový modul, Prometheus metriky na
+  `/metrics`, logování do `latest.log` s rotací.
+
+### Spouštěče a balíčky
+
+- Windows: `GameServer-Reborn.exe` (spouštěč s ikonou čokoládového donutu)
+  a `start-windows.bat`.
+- Ubuntu: `setup-ubuntu.sh`, `start-ubuntu.sh` a systemd služba
+  `deploy/gameserver-reborn.service`.
+- Balíčky: `GameServer-Reborn-v0.1.0-alpha.1-windows-x64.zip` a
+  `GameServer-Reborn-v0.1.0-alpha.1-ubuntu-x64.tar.gz` (+ `SHA256SUMS.txt`).
+
+Při prvním startu si server sám vytvoří `config.toml` s vygenerovaným
+`admin_key` a databázi `data/users.db`. Dashboard běží na
+http://localhost:4242/dashboard.
+
+### Známá omezení
+
+- Zatím neproběhl reálný end-to-end test s herním klientem.
+- Odesílání ověřovacích kódů přes SMTP ani TSTO API není ověřené živě;
+  bez zapnutého SMTP/TSTO se kód neposílá ani nekontroluje (jako v originálu).
+- Pro veřejný provoz je potřeba HTTPS reverse proxy (cookies nemají příznak
+  `Secure`, aby dashboard fungoval i lokálně přes HTTP), tajný `admin_key`
+  a zapnuté SMTP/TSTO.
+- Výchozí `jwt_secret` je veřejná hodnota z originálu, kterou herní klient
+  očekává; její změna může rozbít přihlášení.
