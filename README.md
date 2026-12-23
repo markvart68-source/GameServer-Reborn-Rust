@@ -16,6 +16,25 @@ Původní projekt i tato verze jsou pod licencí **GPL-3.0** (viz `LICENSE`).
 
 ## Spuštění
 
+### Windows
+
+Dvojklik na **`start-windows.bat`**. Při prvním spuštění server sestaví
+(vyžaduje Rust toolchain z [rustup.rs](https://rustup.rs) a Visual Studio
+Build Tools), pak ho rovnou spustí. Dashboard: http://localhost:4242/dashboard
+
+### Ubuntu / Linux
+
+```sh
+chmod +x setup-ubuntu.sh start-ubuntu.sh
+./setup-ubuntu.sh   # jednorázově: závislosti + Rust + release build
+./start-ubuntu.sh   # spuštění serveru
+```
+
+Pro běh na pozadí jako systemd služba (start po rebootu) je připravený
+`deploy/gameserver-reborn.service` – návod k instalaci je v hlavičce souboru.
+
+### Ručně
+
 Potřebuješ Rust toolchain (stable, edition 2024):
 
 ```sh
