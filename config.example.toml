@@ -34,6 +34,12 @@ smtp_user = "user"
 smtp_pass = "pass"
 serve_dlcs_locally = true
 local_dlc_folder = "/dlc"
+dlc_directory = "dlc"
+# Volitelné: chybějící DLC soubory se stáhnou jen z této URL do dlc_directory.
+dlc_upstream_url = ""
 backup_directory = "backups"
+# Automatická záloha každých 6 h (0 = vypnuto), drží se posledních 10.
 backup_interval_ms = 21600000
 max_backups = 10
+# /metrics jen pro admina (hlavička x-admin-key); false = veřejné jako originál.
+metrics_require_admin = true

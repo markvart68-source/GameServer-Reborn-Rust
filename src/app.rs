@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use axum::extract::{Request, State};
-use axum::http::{StatusCode, Uri};
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -23,8 +23,10 @@ use tower_http::cors::CorsLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
+use crate::backup::BackupManager;
 use crate::config::Config;
 use crate::db::Database;
+use crate::file_cache::JsonCache;
 use crate::session::SessionManager;
 
 #[derive(Clone)]
@@ -42,10 +44,24 @@ pub struct AppState {
     /// Přihlášení admin dashboardu: náhodný session token → čas vytvoření.
     /// Cookie tedy neobsahuje samotný admin_key jako v originálu.
     pub admin_sessions: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Zálohy (Fáze 5, modul 24).
+    pub backups: Arc<BackupManager>,
+    /// Cache JSON konfigurací (Fáze 5, modul 25).
+    pub file_cache: Arc<JsonCache>,
+    /// Maintenance zámek: běžné požadavky drží read zámek,
+    /// obnova zálohy write zámek, aby se data neměnila pod rukama.
+    pub maintenance: Arc<tokio::sync::RwLock<()>>,
 }
 
 impl AppState {
     pub fn new(config: Config, db: Database, sessions: Arc<SessionManager>) -> Self {
+        crate::metrics::handle();
+        let backups = Arc::new(BackupManager::new(
+            config.data_directory.clone(),
+            config.backup_directory.clone(),
+            config.max_backups,
+            config.backup_interval_ms,
+        ));
         Self {
             config: Arc::new(config),
             db: Arc::new(db),
@@ -55,6 +71,9 @@ impl AppState {
             running: Arc::new(AtomicBool::new(true)),
             config_path: Arc::new(PathBuf::from("config.toml")),
             admin_sessions: Arc::new(Mutex::new(HashMap::new())),
+            backups,
+            file_cache: Arc::new(JsonCache::default()),
+            maintenance: Arc::new(tokio::sync::RwLock::new(())),
         }
     }
 
@@ -68,9 +87,11 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root))
         .route("/health", get(health))
-        .merge(crate::routes::router())
+        .route("/metrics", get(metrics_endpoint))
+        .merge(crate::routes::router(&state.config))
         .fallback(not_found)
         .layer(from_fn_with_state(state.clone(), server_status))
+        .layer(from_fn_with_state(state.clone(), metrics_middleware))
         .layer(CompressionLayer::new())
         // Originál posílá Access-Control-Allow-Origin: * pro herní klient.
         .layer(CorsLayer::permissive())
@@ -99,11 +120,12 @@ pub fn service(state: AppState) -> AppService {
 /// kromě dashboardu (jinak by nešel znovu zapnout). Kořen a health
 /// zůstávají dostupné jako v originálu (`/` je mimo routes router).
 async fn server_status(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let path = request.uri().path();
+    let path = request.uri().path().to_owned();
     if !state.running.load(Ordering::Relaxed)
         && !path.starts_with("/dashboard")
         && path != "/"
         && path != "/health"
+        && path != "/metrics"
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -111,7 +133,55 @@ async fn server_status(State(state): State<AppState>, request: Request, next: Ne
         )
             .into_response();
     }
+    // Obnova zálohy si bere write zámek sama; ostatní požadavky
+    // drží read zámek po celou dobu zpracování.
+    if path.ends_with("/backups/restore") {
+        return next.run(request).await;
+    }
+    let _guard = state.maintenance.read().await;
     next.run(request).await
+}
+
+/// Prometheus metriky jako middleware originálu (modul 27).
+/// Route label je šablona routy, ne konkrétní URL (kardinalita).
+async fn metrics_middleware(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let method = request.method().to_string();
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|matched| matched.as_str().to_owned())
+        .unwrap_or_else(|| "unmatched".to_owned());
+    let started = Instant::now();
+    let response = next.run(request).await;
+    crate::metrics::record_http(
+        &method,
+        &route,
+        response.status().as_u16(),
+        started.elapsed().as_secs_f64() * 1000.0,
+        state.sessions.active_player_count(),
+    );
+    response
+}
+
+/// GET /metrics – Prometheus text format. Standardně jen pro
+/// admina (viz `metrics_require_admin`), originál byl veřejný.
+async fn metrics_endpoint(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if state.config.metrics_require_admin && !crate::routes::dashboard::is_admin(&state, &headers) {
+        return crate::routes::dashboard::admin_unauthorized();
+    }
+    (
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        crate::metrics::render(state.started_at.elapsed().as_secs()),
+    )
+        .into_response()
 }
 
 /// Kompatibilní s originálem: `GET /` → `Hello, World!`

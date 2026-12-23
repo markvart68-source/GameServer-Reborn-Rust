@@ -18,6 +18,8 @@ base64 = "0.23"
 futures-core = "0.3"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 prost = "0.14"
 prost-reflect = { version = "0.16", features = ["serde"] }
 rand = "0.10"
@@ -33,6 +35,7 @@ tower-http = { version = "0.7", features = ["compression-gzip", "cors", "request
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1.30", features = ["v4"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 prost-build = "0.14"

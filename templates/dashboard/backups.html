@@ -2,8 +2,9 @@
 {% block title %}Backups{% endblock %}
 {% block content %}
 <h1>Backups</h1>
-<p>Creating, restoring and deleting backups arrives in Phase 5 (Provoz).
-Existing backup files in the backup directory are listed below.</p>
+<p>Backups of the data directory (including the database) are created
+automatically and can be created, restored and deleted via the API.
+Existing backups are listed below.</p>
 <div class="dash-row">
   <button onclick="createBackup()">Create backup</button>
   <span class="dash-msg" id="msg"></span>
@@ -20,7 +21,7 @@ async function loadBackups(){
 async function createBackup(){
   const r = await api('/dashboard/api/backups/create', {method:'POST', body:'{}'});
   document.getElementById('msg').textContent =
-    (r.data && r.data.error) || r.text;
+    (r.data && (r.data.message || r.data.error)) || r.text;
   loadBackups();
 }
 loadBackups();

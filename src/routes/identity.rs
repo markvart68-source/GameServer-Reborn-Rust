@@ -15,7 +15,6 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
-use rand::RngExt;
 use serde_json::{Value, json};
 
 use super::common::{blocking, internal_error, iso8601_utc, now_ms, now_secs};
@@ -354,11 +353,7 @@ pub(crate) async fn send_code_via_tsto(state: &AppState, email: &str) {
 }
 
 pub(crate) async fn send_code_via_smtp(state: &AppState, email: &str) {
-    use lettre::message::header::ContentType;
-    use lettre::transport::smtp::authentication::Credentials;
-    use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
-
-    let code: i64 = rand::rng().random_range(10_000..=99_999);
+    let code = crate::email::generate_code();
     // Originál ukládal kód ještě před odesláním.
     {
         let db = state.db.clone();
@@ -370,57 +365,7 @@ pub(crate) async fn send_code_via_smtp(state: &AppState, email: &str) {
         })
         .await;
     }
-
-    let message = Message::builder()
-        .from(match state.config.smtp_user.parse() {
-            Ok(mailbox) => mailbox,
-            Err(err) => {
-                tracing::error!(%err, "neplatný smtp_user v konfiguraci");
-                return;
-            }
-        })
-        .to(match email.parse() {
-            Ok(mailbox) => mailbox,
-            Err(err) => {
-                tracing::error!(%err, "neplatný e-mail příjemce");
-                return;
-            }
-        })
-        .subject(format!(
-            "Verification Code For The Simpsons: Tapped Out - {code}"
-        ))
-        .header(ContentType::TEXT_PLAIN)
-        .body(format!("Your Code: {code}"));
-    let message = match message {
-        Ok(message) => message,
-        Err(err) => {
-            tracing::error!(%err, "sestavení ověřovacího e-mailu selhalo");
-            return;
-        }
-    };
-
-    let credentials = Credentials::new(
-        state.config.smtp_user.clone(),
-        state.config.smtp_pass.clone(),
-    );
-    let builder = if state.config.smtp_secure {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(&state.config.smtp_host)
-    } else {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&state.config.smtp_host)
-    };
-    let mailer = match builder {
-        Ok(builder) => builder
-            .port(state.config.smtp_port)
-            .credentials(credentials)
-            .build(),
-        Err(err) => {
-            tracing::error!(%err, "nastavení SMTP transportu selhalo");
-            return;
-        }
-    };
-    if let Err(err) = mailer.send(message).await {
-        tracing::error!(%err, "odeslání ověřovacího e-mailu selhalo");
-    }
+    crate::email::send_verification_code(&state.config, email, code).await;
 }
 
 /// Vlastník podle tokenu pozvánkových endpointů.

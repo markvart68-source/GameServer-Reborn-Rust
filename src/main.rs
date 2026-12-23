@@ -1,8 +1,9 @@
 //! Vstupní bod serveru – náhrada za `src/index.js` originálu.
 //!
-//! Start: načti konfiguraci → inicializuj logování → otevři databázi →
-//! spusť axum server s graceful shutdown (Ctrl-C / SIGTERM) a periodické
-//! čištění prošlých sessions.
+//! Start: načti konfiguraci → inicializuj logování (konzole +
+//! `latest.log`) → otevři databázi → spusť axum server
+//! s graceful shutdown (Ctrl-C / SIGTERM), periodické čištění
+//! prošlých sessions a automatické zálohy.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -13,7 +14,6 @@ use gameserver_reborn::app::{AppState, service};
 use gameserver_reborn::config::Config;
 use gameserver_reborn::db::Database;
 use gameserver_reborn::session::{CLEANUP_INTERVAL, SessionManager};
-use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -24,7 +24,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::load_or_create(&config_path)
         .with_context(|| format!("konfigurace {}", config_path.display()))?;
 
-    init_logging(config.verbose);
+    gameserver_reborn::logging::init(config.verbose);
 
     let db_path = config.database_path();
     let db = Database::open(&db_path).with_context(|| format!("databáze {}", db_path.display()))?;
@@ -42,6 +42,7 @@ async fn main() -> anyhow::Result<()> {
         .parse()
         .with_context(|| format!("neplatná adresa {}:{}", config.ip, config.listen_port))?;
     let state = AppState::new(config, db, sessions).with_config_path(config_path);
+    spawn_backup_scheduler(state.clone());
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -54,21 +55,6 @@ async fn main() -> anyhow::Result<()> {
         .context("HTTP server skončil chybou")?;
     tracing::info!("server ukončen");
     Ok(())
-}
-
-/// Strukturované logování (náhrada za pino): úroveň z `RUST_LOG`,
-/// jinak debug při `verbose`, jinak info. `GSR_LOG_FORMAT=json` přepne
-/// na JSON výstup jako pino v produkci.
-fn init_logging(verbose: bool) {
-    let default_level = if verbose { "debug" } else { "info" };
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
-    if std::env::var("GSR_LOG_FORMAT").is_ok_and(|v| v.eq_ignore_ascii_case("json")) {
-        builder.json().init();
-    } else {
-        builder.compact().init();
-    }
 }
 
 fn spawn_session_cleanup(sessions: Arc<SessionManager>) {
@@ -104,5 +90,49 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => tracing::info!("přijat Ctrl-C, ukončuji"),
         () = terminate => tracing::info!("přijat SIGTERM, ukončuji"),
+    }
+}
+
+/// Automatické zálohy jako `startAutoBackup` originálu: první
+/// po 5 s (`auto-initial`), pak každých `backup_interval_ms`
+/// (`auto-scheduled`). Interval 0 plánovač vypne.
+fn spawn_backup_scheduler(state: AppState) {
+    let interval_ms = state.backups.interval_ms();
+    if interval_ms == 0 {
+        tracing::info!("automatické zálohy vypnuté (backup_interval_ms = 0)");
+        return;
+    }
+    if let Err(err) = std::fs::create_dir_all(state.backups.backup_dir()) {
+        tracing::error!(%err, "nelze vytvořit adresář záloh");
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        run_scheduled_backup(&state, "auto-initial").await;
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
+        interval.tick().await; // první tick je okamžitý
+        loop {
+            interval.tick().await;
+            run_scheduled_backup(&state, "auto-scheduled").await;
+        }
+    });
+    tracing::info!(
+        interval_minutes = interval_ms / 60_000,
+        "automatické zálohy zapnuté"
+    );
+}
+
+async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
+    let state = state.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        if let Err(err) = state.db.checkpoint() {
+            tracing::warn!(%err, "WAL checkpoint před zálohou selhal");
+        }
+        state.backups.create_backup(reason)
+    })
+    .await;
+    match result {
+        Ok(Ok(backup)) => tracing::info!(backup = %backup.name, "automatická záloha hotová"),
+        Ok(Err(err)) => tracing::error!(%err, "automatická záloha selhala"),
+        Err(err) => tracing::error!(%err, "backup task selhal"),
     }
 }

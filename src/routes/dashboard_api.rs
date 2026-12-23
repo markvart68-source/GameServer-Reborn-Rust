@@ -9,8 +9,9 @@
 //! Odchylky z bezpečnostních důvodů: `friends/debug/all-users`
 //! vyžaduje admina (originál stačil jakýkoli token v cookie, ani
 //! neověřoval existenci uživatele) a mazání souborů validuje
-//! MayhemId proti path traversal. Zálohy (create/delete/restore)
-//! patří do Fáze 5 a vrací 501; seznam existujících záloh funguje.
+//! MayhemId proti path traversal. Zálohy (Fáze 5) běží přes
+//! [`crate::backup::BackupManager`]; obnova drží maintenance
+//! write zámek a po výměně dat znovu otevírá databázi.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -619,10 +620,12 @@ async fn savefiles_delete(
 
 // --- Logs ---
 
-const LOG_FILE: &str = "latest.log";
+fn log_file() -> PathBuf {
+    crate::logging::log_file_path()
+}
 
 fn last_log_lines(lines: usize) -> Vec<String> {
-    let content = std::fs::read_to_string(LOG_FILE).unwrap_or_default();
+    let content = std::fs::read_to_string(log_file()).unwrap_or_default();
     let all: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
     let start = all.len().saturating_sub(lines);
     all[start..].iter().map(|l| (*l).to_owned()).collect()
@@ -661,8 +664,8 @@ impl futures_core::Stream for LogStream {
 }
 
 /// SSE stream logů: nejdřív posledních 200 řádků, pak přírůstky
-/// souboru `latest.log` (polling; soubor zatím nikdo nezapisuje,
-/// zápis logu do souboru řeší Fáze 5 – endpoint je připravený).
+/// souboru `latest.log` (polling; zapisuje do něj tracing,
+/// viz [`crate::logging`]).
 async fn logs_stream(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
@@ -682,12 +685,12 @@ async fn logs_stream(State(state): State<AppState>, headers: HeaderMap) -> Respo
                 return;
             }
         }
-        if let Ok(metadata) = std::fs::metadata(LOG_FILE) {
+        if let Ok(metadata) = std::fs::metadata(log_file()) {
             offset = metadata.len();
         }
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            let Ok(mut file) = std::fs::File::open(LOG_FILE) else {
+            let Ok(mut file) = std::fs::File::open(log_file()) else {
                 continue;
             };
             let len = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -730,7 +733,7 @@ async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Respon
     }
     blocking(move || {
         let audit = format!("[{}] Logs cleared by admin\n", now_secs());
-        if let Err(err) = std::fs::write(LOG_FILE, &audit) {
+        if let Err(err) = std::fs::write(log_file(), &audit) {
             tracing::error!(%err, "vyčištění logu selhalo");
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
         }
@@ -1149,78 +1152,167 @@ async fn friends_remove(
     .await
 }
 
-// --- Backups (Fáze 5) ---
+// --- Backups (modul 24) ---
 
-fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
-/// Seznam existujících záloh (metadata `.json` soubory jako
-/// v originálu) – čtení funguje už teď, vytváření/obnova Fáze 5.
+/// Seznam záloh + statistiky jako `getBackupStats` originálu.
 async fn backups_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
     blocking(move || {
-        let mut backups: Vec<Value> = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(&state.config.backup_directory) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().is_some_and(|ext| ext == "json")
-                    && let Ok(text) = std::fs::read_to_string(&path)
-                    && let Ok(metadata) = serde_json::from_str::<Value>(&text)
-                {
-                    let size = metadata.get("size").and_then(Value::as_u64).unwrap_or(0);
-                    backups.push(json!({
-                        "name": metadata.get("name"),
-                        "created": metadata.get("created"),
-                        "size": size,
-                        "formattedSize": format_bytes(size),
-                        "reason": metadata.get("reason"),
-                        "files": metadata.get("files"),
-                        "timestamp": metadata.get("timestamp"),
-                    }));
-                }
-            }
-        }
-        backups.sort_by_key(|b| std::cmp::Reverse(b["timestamp"].as_i64().unwrap_or(0)));
-        let total_size: u64 = backups.iter().filter_map(|b| b["size"].as_u64()).sum();
+        let backups = state.backups.list_backups();
+        let total_size: u64 = backups.iter().map(|b| b.size).sum();
+        let last = state
+            .backups
+            .last_backup_ms()
+            .or_else(|| backups.first().map(|b| b.timestamp));
+        let next = (state.backups.interval_ms() > 0)
+            .then(|| last.map(|at| at + state.backups.interval_ms() as i64))
+            .flatten();
         axum::Json(json!({
             "backupCount": backups.len(),
             "totalSize": total_size,
-            "formattedTotalSize": format_bytes(total_size),
-            "lastBackupTime": Value::Null,
-            "nextBackupTime": Value::Null,
-            "backups": backups,
+            "formattedTotalSize": crate::backup::format_bytes(total_size),
+            "lastBackupTime": last,
+            "nextBackupTime": next,
+            "backups": backups.iter().map(|b| json!({
+                "name": b.name,
+                "created": b.created,
+                "size": b.size,
+                "formattedSize": crate::backup::format_bytes(b.size),
+                "reason": b.reason,
+                "files": b.files,
+                "timestamp": b.timestamp,
+            })).collect::<Vec<_>>(),
         }))
         .into_response()
     })
     .await
 }
 
-async fn backups_phase5(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn backups_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        axum::Json(json!({
-            "success": false,
-            "error": "Backups are not implemented yet (Phase 5)",
-        })),
-    )
-        .into_response()
+    let reason = str_field(&json_body(&body), "reason").unwrap_or_else(|| "manual".to_owned());
+    blocking(move || {
+        // WAL checkpoint, aby users.db v archivu byla konzistentní.
+        if let Err(err) = state.db.checkpoint() {
+            tracing::warn!(%err, "WAL checkpoint před zálohou selhal");
+        }
+        match state.backups.create_backup(&reason) {
+            Ok(backup) => axum::Json(json!({
+                "success": true,
+                "message": "Backup created successfully",
+                "backup": backup,
+            }))
+            .into_response(),
+            Err(err) => {
+                tracing::error!(%err, "vytvoření zálohy selhalo");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({"error": "Failed to create backup"})),
+                )
+                    .into_response()
+            }
+        }
+    })
+    .await
+}
+
+async fn backups_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let Some(name) = str_field(&json_body(&body), "backupName") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": "Backup name required"})),
+        )
+            .into_response();
+    };
+    blocking(move || match state.backups.delete_backup(&name) {
+        Ok(true) => axum::Json(json!({
+            "success": true,
+            "message": format!("Backup {name} deleted"),
+        }))
+        .into_response(),
+        Ok(false) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(json!({"error": "Failed to delete backup"})),
+        )
+            .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "smazání zálohy selhalo");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({"error": err.to_string()})),
+            )
+                .into_response()
+        }
+    })
+    .await
+}
+
+async fn backups_restore(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let Some(name) = str_field(&json_body(&body), "backupName") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": "Backup name required"})),
+        )
+            .into_response();
+    };
+    // Write zámek: ostatní požadavky mezitím čekají v middleware,
+    // takže nikdo nepíše do dat ani databáze během výměny.
+    let _guard = state.maintenance.write().await;
+    let result = tokio::task::spawn_blocking(move || {
+        state.db.checkpoint().ok();
+        state.backups.restore_backup(&name)?;
+        state.db.reopen().map_err(|err| {
+            crate::backup::BackupError::Io(std::io::Error::other(err.to_string()))
+        })?;
+        state.sessions.clear_all();
+        Ok::<(), crate::backup::BackupError>(())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => axum::Json(json!({
+            "success": true,
+            "message": "Restore completed successfully",
+        }))
+        .into_response(),
+        Ok(Err(err)) => {
+            tracing::error!(%err, "obnova zálohy selhala");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({"success": false, "error": err.to_string()})),
+            )
+                .into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "restore task selhal");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({"success": false, "error": "Internal error"})),
+            )
+                .into_response()
+        }
+    }
 }
 
 pub fn router() -> Router<AppState> {
@@ -1257,8 +1349,8 @@ pub fn router() -> Router<AppState> {
         .route("/friends/pending-received", get(friends_pending_received))
         .route("/friends/remove", post(friends_remove))
         .route("/backups/list", get(backups_list))
-        .route("/backups/create", post(backups_phase5))
-        .route("/backups/delete", post(backups_phase5))
-        .route("/backups/restore", post(backups_phase5))
+        .route("/backups/create", post(backups_create))
+        .route("/backups/delete", post(backups_delete))
+        .route("/backups/restore", post(backups_restore))
         .layer(axum::extract::DefaultBodyLimit::max(52_428_800))
 }

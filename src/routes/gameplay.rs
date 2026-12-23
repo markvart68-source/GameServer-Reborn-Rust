@@ -61,10 +61,9 @@ fn protobuf_cached<M: prost::Message>(message: &M) -> Response {
 async fn gameplay_config(State(state): State<AppState>) -> Response {
     blocking(move || {
         let path = state.config.configs_directory.join("GameplayConfig.json");
-        let parsed: GameplayConfigJson = match std::fs::read_to_string(&path)
-            .map_err(|err| err.to_string())
-            .and_then(|text| serde_json::from_str(&text).map_err(|err| err.to_string()))
-        {
+        let parsed: GameplayConfigJson = match state.file_cache.get_json(&path).and_then(|value| {
+            serde_json::from_value((*value).clone()).map_err(|err| err.to_string())
+        }) {
             Ok(parsed) => parsed,
             Err(err) => {
                 tracing::error!(%err, path = %path.display(), "GameplayConfig nelze načíst");
@@ -92,10 +91,9 @@ async fn gameplay_config(State(state): State<AppState>) -> Response {
 pub async fn client_config(State(state): State<AppState>) -> Response {
     blocking(move || {
         let path = state.config.configs_directory.join("ClientConfig.json");
-        let parsed: ClientConfigJson = match std::fs::read_to_string(&path)
-            .map_err(|err| err.to_string())
-            .and_then(|text| serde_json::from_str(&text).map_err(|err| err.to_string()))
-        {
+        let parsed: ClientConfigJson = match state.file_cache.get_json(&path).and_then(|value| {
+            serde_json::from_value((*value).clone()).map_err(|err| err.to_string())
+        }) {
             Ok(parsed) => parsed,
             Err(err) => {
                 tracing::error!(%err, path = %path.display(), "ClientConfig nelze načíst");

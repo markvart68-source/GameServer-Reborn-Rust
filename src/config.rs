@@ -47,9 +47,19 @@ pub struct Config {
     pub smtp_pass: String,
     pub serve_dlcs_locally: bool,
     pub local_dlc_folder: String,
+    /// Adresář na disku s DLC soubory (originál: `"." +
+    /// local_dlc_folder`, tedy `./dlc`).
+    pub dlc_directory: PathBuf,
+    /// Volitelný upstream pro stahování chybějících DLC souborů
+    /// do lokální cache (originál uměl jen statické servírování).
+    /// Prázdné = nestahovat; stahuje se jen z této URL.
+    pub dlc_upstream_url: String,
     pub backup_directory: PathBuf,
     pub backup_interval_ms: u64,
     pub max_backups: u32,
+    /// `/metrics` jen pro admina (originál ho měl veřejný;
+    /// false vrací původní chování).
+    pub metrics_require_admin: bool,
 }
 
 impl Default for Config {
@@ -84,9 +94,12 @@ impl Default for Config {
             smtp_pass: "pass".to_owned(),
             serve_dlcs_locally: true,
             local_dlc_folder: "/dlc".to_owned(),
+            dlc_directory: PathBuf::from("dlc"),
+            dlc_upstream_url: String::new(),
             backup_directory: PathBuf::from("backups"),
             backup_interval_ms: 21_600_000,
             max_backups: 10,
+            metrics_require_admin: true,
         }
     }
 }
@@ -205,6 +218,37 @@ impl Config {
         }
         if let Ok(v) = std::env::var("GSR_VERBOSE") {
             self.verbose = parse_env("GSR_VERBOSE", &v)?;
+        }
+        // Tajemství a provozní hodnoty z prostředí (Fáze 5).
+        if let Ok(v) = std::env::var("GSR_SMTP_HOST") {
+            self.smtp_host = v;
+        }
+        if let Ok(v) = std::env::var("GSR_SMTP_PORT") {
+            self.smtp_port = parse_env("GSR_SMTP_PORT", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_SMTP_USER") {
+            self.smtp_user = v;
+        }
+        if let Ok(v) = std::env::var("GSR_SMTP_PASS") {
+            self.smtp_pass = v;
+        }
+        if let Ok(v) = std::env::var("GSR_USE_SMTP") {
+            self.use_smtp = parse_env("GSR_USE_SMTP", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_BACKUP_DIRECTORY") {
+            self.backup_directory = PathBuf::from(v);
+        }
+        if let Ok(v) = std::env::var("GSR_BACKUP_INTERVAL_MS") {
+            self.backup_interval_ms = parse_env("GSR_BACKUP_INTERVAL_MS", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_MAX_BACKUPS") {
+            self.max_backups = parse_env("GSR_MAX_BACKUPS", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_DLC_UPSTREAM_URL") {
+            self.dlc_upstream_url = v;
+        }
+        if let Ok(v) = std::env::var("GSR_METRICS_REQUIRE_ADMIN") {
+            self.metrics_require_admin = parse_env("GSR_METRICS_REQUIRE_ADMIN", &v)?;
         }
         Ok(())
     }

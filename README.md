@@ -12,14 +12,16 @@ Původní projekt i tato verze jsou pod licencí **GPL-3.0** (viz `LICENSE`).
 | 2 · Herní API | land, přátelé, pozvánky, měna, eventy, admin akce, gameplay/client config, uživatelé a statistiky, director/user platform, telemetrie a tracking | ✅ hotovo |
 | 3 · Auth a proxy | connect/token, probe, identity proxy, návštěvy přátel | ✅ hotovo |
 | 4 · Dashboardy | admin dashboard, user dashboard a dashboard API (askama šablony, zabezpečené admin přihlášení) | ✅ hotovo |
-| 5 · Provoz | zálohy, DLC, e-maily, metriky | ⏳ |
+| 5 · Provoz | zálohy, cache souborů/DLC, e-maily, metriky, logování do latest.log | ✅ hotovo |
 
 ## Spuštění
 
 Potřebuješ Rust toolchain (stable, edition 2024):
 
 ```sh
-cargo run --release
+cargo build --release
+./target/release/gameserver-reborn
+# nebo vývojově: cargo run --release
 ```
 
 Při prvním startu se vytvoří `config.toml` s vygenerovaným `admin_key`
@@ -50,6 +52,11 @@ Server standardně naslouchá na portu 4242:
   `geoagerequirements`, `progreg/code`, `links`,
   `invitations/inbound|outbound`, `invitations`,
   `friends/inviteFriend|confirmInvitation|deleteFriend`
+- DLC soubory pod `/dlc/...` (adresář `dlc_directory`), chybějící
+  se při nastavené `dlc_upstream_url` stáhnou jen z ní do cache
+- `GET /metrics` → Prometheus metriky (standardně jen pro admina,
+  hlavička `x-admin-key`; `metrics_require_admin = false` vrací
+  veřejné chování originálu)
 - Admin dashboard na `/dashboard` (general, event, users, players,
   savefiles, backups, config, logs) a jeho JSON API pod
   `/dashboard/api/...`; přihlášení klíčem `admin_key` z konfigurace
@@ -64,7 +71,12 @@ Herní JSON konfigurace se čtou z `configs/` a directions z
 `configs_directory` / `directions_directory`).
 
 Logování řídí `RUST_LOG` (např. `RUST_LOG=info`), JSON výstup zapne
-`GSR_LOG_FORMAT=json`.
+`GSR_LOG_FORMAT=json`. Současně se loguje do `latest.log`
+v pracovním adresáři (dashboard z něj čte logy) s rotací po
+10 MiB na `latest.log.1` … `.5`; cestu a limity mění
+`GSR_LOG_FILE` (prázdná = vypnuto), `GSR_LOG_MAX_BYTES`
+a `GSR_LOG_KEEP`. Při startu se předchozí `latest.log` přesune
+na `.1` (originál ho mazal).
 
 ## Vývoj
 
@@ -146,8 +158,7 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   (originál při samotném TSTO kód nekontroloval); odeslání kódu
   znovu používá funkce z identity proxy Fáze 3. Když není zapnuté
   ani jedno, kód se neposílá ani nekontroluje jako v originálu –
-  pro veřejný provoz proto SMTP nebo TSTO API zapni. Širší
-  e-mailová funkcionalita zůstává ve Fázi 5.
+  pro veřejný provoz proto SMTP nebo TSTO API zapni.
 - Cookies nemají příznak `Secure`, aby dashboard fungoval i lokálně
   přes HTTP. Při veřejném provozu server postav za HTTPS
   (reverse proxy) a `admin_key` drž v tajnosti; CORS zůstává
@@ -160,12 +171,7 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   známé klíče v config souboru; běžící proces se nepřenačítá,
   změny platí po restartu (tlačítko restartu spouští stejnou
   binárku se stejnými argumenty jako originál).
-- Zálohy patří do Fáze 5: dashboard umí vypsat existující zálohy
-  z metadat v `backup_directory`, ale create/delete/restore vrací
-  `501` s jasnou hláškou o Fázi 5. Logy čtou/streamují/mažou
-  soubor `latest.log` v pracovním adresáři jako originál, ale
-  tracing do něj zatím nezapisuje – zápis a rotace logu jsou
-  provozní část Fáze 5.
+- Zálohy a logy viz sekce „Provoz (Fáze 5)“ níže.
 - Další vědomé odchylky: `friends/debug/all-users` vyžaduje admina
   (originál přijímal jakýkoli neověřený token), mazání měst/účtů
   validuje MayhemId proti path traversal, smazání uživatele maže
@@ -174,3 +180,74 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   `general/statistics.connectedUsers` počítá aktivní herní
   sessions. `players/count` zůstává veřejný jako v originálu,
   vrací ale jen počet aktivních hráčů.
+
+## Provoz (Fáze 5)
+
+- **Zálohy (modul 24):** ZIP adresáře `data/` včetně
+  `data/users.db` + JSON metadata
+  `backup_<ISO>_<reason>.{zip,json}` v `backup_directory`,
+  formát i názvy jako originál. Automaticky: první záloha 5 s
+  po startu (`auto-initial`), pak každých `backup_interval_ms`
+  (výchozí 6 h, 0 = vypnuto), rotace na `max_backups`
+  nejnovějších. Ručně přes dashboard (Backups) a API
+  `/dashboard/api/backups/{list,create,delete,restore}`.
+  Před zálohou se dělá WAL checkpoint a `users.db-wal`/`-shm`
+  se do archivu nedávají. Originál balil i `user.db`
+  z pracovního adresáře; tady je databáze uvnitř `data/`
+  (legacy `user.db` v archivu se při obnově zapíše jako
+  `data/users.db`). Obnova validuje položky archivu (žádný
+  path traversal, symlinky ani cesty mimo `data/`, limity
+  proti zip bombám), předem vytvoří zálohu `pre-restore`,
+  ostatní požadavky po dobu obnovy čekají (maintenance zámek),
+  po výměně dat se databáze znovu otevře a sessions se zruší.
+- **Cache souborů / DLC (modul 25):** JSON konfigurace
+  (GameplayConfig, ClientConfig, directions) se čtou přes
+  cache s LRU (max 1000 položek) a invalidací podle mtime/
+  velikosti místo `fs.watch` originálu. DLC se servírují
+  z `dlc_directory` pod `local_dlc_folder` (výchozí `/dlc`)
+  jako v originálu; navíc se chybějící soubor při nastavené
+  `dlc_upstream_url` stáhne jen z této URL (limit 512 MiB)
+  a uloží do cache. Cesty se validují proti path traversal.
+- **E-maily (modul 26):** ověřovací kód (identity
+  `progreg/code` i user dashboard) posílá jeden modul přes
+  lettre; předmět i tělo 1:1 jako nodemailer originálu.
+  SMTP údaje jdou z konfigurace, nebo z prostředí
+  `GSR_SMTP_HOST/PORT/USER/PASS`, `GSR_USE_SMTP` – heslo tak
+  nemusí být v `config.toml`. Živé odeslání není ověřené
+  (chybí SMTP přístupové údaje), šablona a validace adres
+  jsou testované.
+- **Metriky (modul 27):** `GET /metrics` ve formátu
+  Prometheus přes metrics + metrics-exporter-prometheus.
+  Názvy a labely jako prom-client originálu:
+  `http_requests_total`, `http_request_duration_ms`
+  (method/route/status, buckety 10–2000 ms; route je šablona
+  routy, ne konkrétní URL) a `connected_users`. Navíc
+  `server_uptime_seconds`, `backup_last_success_timestamp_seconds`,
+  `file_cache_entries`, `file_cache_hits_total`,
+  `file_cache_misses_total`, `emails_sent_total`,
+  `dlc_requests_total`. Default `nodejs_*`/`process_*`
+  metriky prom-clientu se neportují. Endpoint je standardně
+  chráněný admin autentizací (Prometheus umí hlavičku
+  `x-admin-key`), protože labely prozrazují routy a provoz;
+  `metrics_require_admin = false` vrací veřejný endpoint
+  originálu.
+
+## Provozní poznámky a známá omezení
+
+- Přepis je hotový ve všech 5 fázích (27 modulů). Co zbývá
+  mimo přepis: **reálný end-to-end test s herním klientem**
+  (připojení hry na tento server, login, načtení města) –
+  ten zatím neproběhl, ověřené jsou jednotkové/integrační
+  testy a smoke testy endpointů.
+- Pro veřejný provoz postav server za HTTPS reverse proxy
+  (cookies dashboardů nemají příznak `Secure`, aby fungovaly
+  i lokálně přes HTTP), `admin_key` drž v tajnosti a zapni
+  SMTP nebo TSTO API pro ověřovací kódy. CORS zůstává
+  permisivní kvůli hernímu klientovi jako v originálu.
+- SMTP ani TSTO odeslání kódů není ověřené živě; bez obojího
+  se kód neposílá ani nekontroluje jako v originálu.
+- Podpisový klíč id_token má výchozí veřejnou hodnotu
+  z originálu, kterou klient očekává; změna může rozbít login.
+- Directions JSON převzatý z originálu může při pushi na
+  GitHub vyvolat upozornění secret scanningu (hodnota
+  očekávaná herním klientem z veřejného originálu).

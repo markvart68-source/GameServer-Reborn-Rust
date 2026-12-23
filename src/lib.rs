@@ -10,11 +10,18 @@
 //! návštěvy přátel.
 //! Fáze 4 · Dashboardy: admin dashboard, user dashboard a
 //! dashboard API (askama šablony).
+//! Fáze 5 · Provoz: zálohy, cache souborů/DLC, e-maily,
+//! metriky a logování do `latest.log`.
 
 pub mod app;
+pub mod backup;
 pub mod config;
 pub mod db;
+pub mod email;
+pub mod file_cache;
 pub mod friend_visits;
+pub mod logging;
+pub mod metrics;
 pub mod proto;
 pub mod routes;
 pub mod session;

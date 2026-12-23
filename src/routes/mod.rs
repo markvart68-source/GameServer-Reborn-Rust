@@ -17,6 +17,7 @@ pub mod connect;
 pub mod currency;
 pub mod dashboard;
 pub mod dashboard_api;
+pub mod dlc;
 pub mod event;
 pub mod friends;
 pub mod gameplay;
@@ -72,8 +73,8 @@ pub fn friends_router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(PROTOBUF_BODY_LIMIT))
 }
 
-/// Všechny routy Fáze 2 a 3.
-pub fn router() -> Router<AppState> {
+/// Všechny routy Fáze 2 a 3 (+ DLC podle konfigurace).
+pub fn router(config: &crate::config::Config) -> Router<AppState> {
     Router::new()
         .nest("/mh/games", games_router())
         .nest("/mh/gameplayconfig", gameplay::router())
@@ -91,6 +92,8 @@ pub fn router() -> Router<AppState> {
         // Fáze 4: admin a user dashboardy
         .nest("/dashboard", dashboard::router())
         .nest("/userdash", userdash::router())
+        // Fáze 5: DLC soubory (local_dlc_folder, výchozí /dlc)
+        .merge(dlc::router(config))
 }
 
 /// GET /mh/games/lobby/time – herní čas (event) jako XML.
@@ -116,3 +119,5 @@ mod tests;
 mod tests_auth;
 #[cfg(test)]
 mod tests_dashboard;
+#[cfg(test)]
+mod tests_ops;

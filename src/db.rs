@@ -7,7 +7,7 @@
 //! přes `spawn_blocking` je pro tento server jednodušší a bez nutnosti
 //! mít při kompilaci dostupnou databázi pro kontrolu dotazů.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -46,6 +46,9 @@ pub struct UserRecord {
 
 pub struct Database {
     conn: Mutex<Connection>,
+    /// Cesta k souboru databáze (None = v paměti); pro reopen
+    /// po obnově zálohy, kdy se soubor na disku vymění.
+    path: Option<PathBuf>,
 }
 
 impl Database {
@@ -59,15 +62,23 @@ impl Database {
             })?;
         }
         let conn = Connection::open(path)?;
-        Self::init(conn)
+        Self::init(conn, Some(path.to_owned()))
     }
 
     /// Databáze v paměti – pro testy.
     pub fn open_in_memory() -> Result<Self, DbError> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(conn: Connection) -> Result<Self, DbError> {
+    fn init(conn: Connection, path: Option<PathBuf>) -> Result<Self, DbError> {
+        Self::setup(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            path,
+        })
+    }
+
+    fn setup(conn: &Connection) -> Result<(), DbError> {
         conn.busy_timeout(std::time::Duration::from_millis(5_000))?;
         // Stejné pragmy jako db.js originálu.
         conn.execute_batch(
@@ -88,9 +99,28 @@ impl Database {
         if !has_column {
             conn.execute_batch("ALTER TABLE UserData ADD COLUMN LastPlayedTime INTEGER;")?;
         }
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        Ok(())
+    }
+
+    /// WAL checkpoint – před zálohou, aby samotný `users.db`
+    /// obsahoval všechna data (WAL/SHM se nezálohují).
+    pub fn checkpoint(&self) -> Result<(), DbError> {
+        self.lock()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(())
+    }
+
+    /// Znovu otevře databázi ze souboru – po obnově zálohy,
+    /// kdy se `users.db` na disku vyměnil pod otevřeným spojením.
+    /// U databáze v paměti nedělá nic.
+    pub fn reopen(&self) -> Result<(), DbError> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let conn = Connection::open(path)?;
+        Self::setup(&conn)?;
+        *self.lock() = conn;
+        Ok(())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {

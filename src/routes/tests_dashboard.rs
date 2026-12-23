@@ -462,15 +462,62 @@ async fn admin_api_general_event_players_and_backups() {
     assert_eq!(body["backupCount"], 1);
     assert_eq!(body["backups"][0]["name"], "backup-test");
 
-    for path in [
+    // Fáze 5: create/delete/restore skutečně fungují.
+    let response = call_json(
+        &fx.app,
+        "POST",
         "/dashboard/api/backups/create",
-        "/dashboard/api/backups/delete",
+        &auth,
+        json!({"reason": "manual"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let created = response.json();
+    assert_eq!(created["success"], true);
+    let backup_name = created["backup"]["name"].as_str().unwrap().to_owned();
+    assert!(fx.backup_dir.join(format!("{backup_name}.zip")).exists());
+
+    let response = call_json(
+        &fx.app,
+        "POST",
         "/dashboard/api/backups/restore",
-    ] {
-        let response = call_json(&fx.app, "POST", path, &auth, json!({})).await;
-        assert_eq!(response.status, StatusCode::NOT_IMPLEMENTED, "{path}");
-        assert!(response.text().contains("Phase 5"), "{path}");
-    }
+        &auth,
+        json!({"backupName": backup_name}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["success"], true);
+
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/backups/delete",
+        &auth,
+        json!({"backupName": backup_name}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["success"], true);
+
+    // Bez názvu a s traversal názvem musí API odmítnout.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/backups/delete",
+        &auth,
+        json!({}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/backups/restore",
+        &auth,
+        json!({"backupName": "../evil"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

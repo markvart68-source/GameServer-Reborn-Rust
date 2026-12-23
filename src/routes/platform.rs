@@ -63,20 +63,15 @@ async fn direction(state: AppState, platform: String) -> Response {
             .config
             .directions_directory
             .join("com.ea.game.simpsons4_row.json");
-        let mut content: Value = match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_json::from_str(&text) {
-                Ok(value) => value,
-                Err(err) => {
-                    tracing::error!(%err, path = %path.display(), "directions JSON je neplatný");
-                    return internal_error();
-                }
-            },
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return axum::Json(json!({"message": "Could not find that packageId"}))
-                    .into_response();
-            }
+        if !path.exists() {
+            return axum::Json(json!({"message": "Could not find that packageId"})).into_response();
+        }
+        // Cache JSON souborů jako fileCache originálu (modul 25);
+        // klon, protože se obsah přepisuje pro tento server.
+        let mut content: Value = match state.file_cache.get_json(&path) {
+            Ok(value) => (*value).clone(),
             Err(err) => {
-                tracing::error!(%err, path = %path.display(), "directions nelze přečíst");
+                tracing::error!(%err, path = %path.display(), "directions nelze načíst");
                 return internal_error();
             }
         };
