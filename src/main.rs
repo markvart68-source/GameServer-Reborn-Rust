@@ -26,6 +26,18 @@ async fn main() -> anyhow::Result<()> {
 
     gameserver_reborn::logging::init(config.verbose);
 
+    // DLC složka musí existovat, aby do ní šlo rovnou nahrát DLC
+    // soubory (originál ji nechával vytvořit ručně podle README).
+    if config.serve_dlcs_locally
+        && let Err(err) = std::fs::create_dir_all(&config.dlc_directory)
+    {
+        tracing::warn!(
+            %err,
+            path = %config.dlc_directory.display(),
+            "nelze vytvořit DLC adresář"
+        );
+    }
+
     let db_path = config.database_path();
     let db = Database::open(&db_path).with_context(|| format!("databáze {}", db_path.display()))?;
     tracing::info!(

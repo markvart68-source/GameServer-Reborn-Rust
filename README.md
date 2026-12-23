@@ -4,15 +4,15 @@ Vlastní verze projektu [StormFusions/GameServer-Reborn](https://github.com/Stor
 (soukromý server pro The Simpsons™: Tapped Out) přepsaná do **Rustu bez Node.js**.
 Původní projekt i tato verze jsou pod licencí **GPL-3.0** (viz `LICENSE`).
 
-## Alpha release v0.1.0-alpha.1
+## Alpha release v0.1.0-alpha.2
 
-První alpha verze (23. 12. 2026) je zkompilovaná a zabalená pro Windows
+Aktuální alpha verze (24. 12. 2026) je zkompilovaná a zabalená pro Windows
 i Ubuntu, bez nutnosti instalovat Rust:
 
-- `GameServer-Reborn-v0.1.0-alpha.1-windows-x64.zip` – rozbal a dvojklik
+- `GameServer-Reborn-v0.1.0-alpha.2-windows-x64.zip` – rozbal a dvojklik
   na `GameServer-Reborn.exe` (spouštěč s ikonou čokoládového donutu),
   dashboard se otevře v prohlížeči.
-- `GameServer-Reborn-v0.1.0-alpha.1-ubuntu-x64.tar.gz` – rozbal a spusť
+- `GameServer-Reborn-v0.1.0-alpha.2-ubuntu-x64.tar.gz` – rozbal a spusť
   `./start-ubuntu.sh`.
 - `SHA256SUMS.txt` – kontrolní součty balíčků.
 

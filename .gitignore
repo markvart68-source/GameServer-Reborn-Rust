@@ -3,7 +3,8 @@
 config.toml
 data/
 backups/
-dlc/
+dlc/*
+!dlc/README.txt
 *.log
 *.db
 *.db-wal

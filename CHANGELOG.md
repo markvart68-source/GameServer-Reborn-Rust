@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.0-alpha.2 — 2026-12-24
+
+- Přidána složka `dlc/` do repozitáře i do obou balíčků (v alpha.1
+  chyběla); sem patří DLC soubory hry, server je servíruje na `/dlc/...`.
+- Server si DLC složku (`dlc_directory` z configu) při startu sám vytvoří,
+  pokud neexistuje a `serve_dlcs_locally = true`.
+
 ## v0.1.0-alpha.1 — 2026-12-23
 
 První alpha vydání vlastní verze GameServer-Reborn přepsané do Rustu bez
