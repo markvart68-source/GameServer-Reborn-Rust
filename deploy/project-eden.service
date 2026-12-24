@@ -18,7 +18,7 @@ User=gameserver
 Group=gameserver
 # Adresář projektu – obsahuje config.toml, data/, configs/, directions/.
 WorkingDirectory=/opt/Project-Eden
-ExecStart=/opt/Project-Eden/target/release/project-eden
+ExecStart=/opt/Project-Eden/target/release/project-eden-server
 Restart=on-failure
 RestartSec=5
 # Volitelné přepisy konfigurace:

@@ -561,9 +561,12 @@ async fn install(state: &AppState, update: &AvailableUpdate) -> Result<(), Updat
         .iter()
         .find(|p| {
             p.file_name().is_some_and(|n| {
-                n == "project-eden"
+                n == "project-eden-server"
+                    || n == "project-eden-server.exe"
+                    // Staré názvy binárky serveru. Pozor: samotné
+                    // "Project-Eden.exe" je launcher, ne server.
+                    || n == "project-eden"
                     || n == "project-eden.exe"
-                    // Starý název binárky před přejmenováním.
                     || n == "gameserver-reborn"
                     || n == "gameserver-reborn.exe"
             })
@@ -662,14 +665,15 @@ async fn download_asset(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, 
 fn wanted_binaries() -> &'static [&'static str] {
     if cfg!(windows) {
         &[
-            "project-eden.exe",
+            "project-eden-server.exe",
             "Project-Eden.exe",
-            // Staré názvy před přejmenováním na Project Eden.
+            // Staré názvy serveru a launcheru.
+            "project-eden.exe",
             "gameserver-reborn.exe",
             "GameServer-Reborn.exe",
         ]
     } else {
-        &["project-eden", "gameserver-reborn"]
+        &["project-eden-server", "project-eden", "gameserver-reborn"]
     }
 }
 
@@ -685,6 +689,14 @@ fn extract_binaries(
     let wanted = wanted_binaries();
     let mut extracted = Vec::new();
     let mut write_one = |name: &str, data: &[u8]| -> Result<(), UpdateError> {
+        // Windows nerozlišuje velikost písmen: "Project-Eden.exe" a
+        // "project-eden.exe" by se ve staging složce přepsaly.
+        if extracted.iter().any(|p: &PathBuf| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+        }) {
+            return Ok(());
+        }
         let target = staging.join(name);
         std::fs::write(&target, data)?;
         #[cfg(unix)]
@@ -989,6 +1001,31 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn wanted_binaries_include_server_and_launcher() {
+        // Server a launcher musí mít odlišné názvy i bez ohledu na
+        // velikost písmen, jinak se na Windows přepíšou.
+        let wanted = wanted_binaries();
+        if cfg!(windows) {
+            assert!(wanted.contains(&"project-eden-server.exe"));
+            assert!(wanted.contains(&"Project-Eden.exe"));
+        } else {
+            assert!(wanted.contains(&"project-eden-server"));
+        }
+        for (i, a) in wanted.iter().enumerate() {
+            for b in &wanted[i + 1..] {
+                if a.eq_ignore_ascii_case(b) {
+                    // Jediná povolená kolize je starý název serveru
+                    // s launcherem; extract_binaries ji řeší přeskočením.
+                    assert_eq!(
+                        [*a, *b].map(str::to_ascii_lowercase),
+                        ["project-eden.exe", "project-eden.exe"]
+                    );
+                }
+            }
+        }
     }
 
     #[test]

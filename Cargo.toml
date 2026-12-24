@@ -7,7 +7,9 @@ license = "GPL-3.0-only"
 description = "Project Eden – soukromý server pro The Simpsons: Tapped Out v Rustu (původně GameServer-Reborn-Rust, vlastní verze StormFusions/GameServer-Reborn) bez Node.js"
 
 [[bin]]
-name = "project-eden"
+# Server se jmenuje project-eden-server, aby se na Windows (nerozlišuje
+# velikost písmen) nepřepisoval s launcherem Project-Eden.exe.
+name = "project-eden-server"
 path = "src/main.rs"
 
 [dependencies]

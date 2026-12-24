@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Oprava Windows balíčku: server se teď jmenuje
+  `project-eden-server.exe`, protože `project-eden.exe` se na
+  Windows (nerozlišuje velikost písmen) přepisoval s launcherem
+  `Project-Eden.exe` a v balíčku tak donut launcher chyběl.
+  Balíček nově obsahuje oba exe; launcher, skripty i autoupdater
+  nový název znají a staré názvy berou jako fallback. Na Linuxu
+  se binárka jmenuje `project-eden-server`.
+
 ## v0.1.0-alpha.9 — 2026-12-24
 
 - Složka `data/` je teď v repozitáři i v balíčcích stejně jako

@@ -13,7 +13,12 @@ if [ -f "$HOME/.cargo/env" ]; then
 fi
 
 BIN=""
-if [ -x "./project-eden" ]; then
+if [ -x "./project-eden-server" ]; then
+    BIN="./project-eden-server"
+elif [ -x "./target/release/project-eden-server" ]; then
+    BIN="./target/release/project-eden-server"
+elif [ -x "./project-eden" ]; then
+    # Starý název binárky serveru.
     BIN="./project-eden"
 elif [ -x "./target/release/project-eden" ]; then
     BIN="./target/release/project-eden"
@@ -29,7 +34,7 @@ else
     fi
     echo "Sestavuji release verzi (první build může chvíli trvat)…"
     cargo build --release
-    BIN="./target/release/project-eden"
+    BIN="./target/release/project-eden-server"
 fi
 
 echo "Spouštím Project Eden…"

@@ -13,7 +13,8 @@ Aktuální alpha verze (24. 12. 2026) je zkompilovaná a zabalená pro Windows
 i Ubuntu, bez nutnosti instalovat Rust:
 
 - `Project-Eden-v0.1.0-alpha.9-windows-x64.zip` – rozbal a dvojklik
-  na `Project-Eden.exe` (spouštěč s ikonou čokoládového donutu),
+  na `Project-Eden.exe` (spouštěč s ikonou čokoládového donutu;
+  samotný server je `project-eden-server.exe`),
   dashboard se otevře v prohlížeči.
 - `Project-Eden-v0.1.0-alpha.9-ubuntu-x64.tar.gz` – rozbal a spusť
   `./start-ubuntu.sh`.
@@ -83,7 +84,7 @@ Potřebuješ Rust toolchain (stable, edition 2024):
 
 ```sh
 cargo build --release
-./target/release/project-eden
+./target/release/project-eden-server
 # nebo vývojově: cargo run --release
 ```
 

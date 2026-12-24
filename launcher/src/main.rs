@@ -1,7 +1,7 @@
 //! Windows spouštěč Project Eden (ikona čokoládového donutu).
 //!
 //! Chování jako `start-windows.bat`, jen jako `.exe`:
-//! 1. Najde `project-eden.exe` (nebo starý `gameserver-reborn.exe`) vedle sebe, případně
+//! 1. Najde `project-eden-server.exe` (nebo starý `gameserver-reborn.exe`) vedle sebe, případně
 //!    v `target\release\`. Když chybí, sestaví server přes
 //!    `cargo build --release`.
 //! 2. Spustí server ve stejném adresáři (config.toml, data/ …),
@@ -12,13 +12,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
 use std::time::Duration;
 
-fn server_candidates(dir: &Path) -> [PathBuf; 4] {
+fn server_candidates(dir: &Path) -> [PathBuf; 5] {
     [
-        dir.join("project-eden.exe"),
+        dir.join("project-eden-server.exe"),
+        dir.join("target")
+            .join("release")
+            .join("project-eden-server.exe"),
+        // Starý název serveru. Pozor: vedle launcheru ho hledat nejde –
+        // Windows nerozlišuje velikost písmen, takže `project-eden.exe`
+        // by našlo samotný launcher `Project-Eden.exe`.
         dir.join("target").join("release").join("project-eden.exe"),
-        // Starý název binárky před přejmenováním na Project Eden.
         dir.join("gameserver-reborn.exe"),
-        dir.join("target").join("release").join("gameserver-reborn.exe"),
+        dir.join("target")
+            .join("release")
+            .join("gameserver-reborn.exe"),
     ]
 }
 
@@ -27,7 +34,9 @@ fn find_server(dir: &Path) -> Option<PathBuf> {
 }
 
 fn build_server(dir: &Path) -> Result<PathBuf, String> {
-    println!("Server zatím není sestavený, sestavuji release verzi (první build může chvíli trvat)…");
+    println!(
+        "Server zatím není sestavený, sestavuji release verzi (první build může chvíli trvat)…"
+    );
     let status = Command::new("cargo")
         .args(["build", "--release"])
         .current_dir(dir)
@@ -40,7 +49,8 @@ fn build_server(dir: &Path) -> Result<PathBuf, String> {
     if !status.success() {
         return Err("Build serveru selhal, viz výpis výše.".to_string());
     }
-    find_server(dir).ok_or_else(|| "Build proběhl, ale project-eden.exe se nenašel.".to_string())
+    find_server(dir)
+        .ok_or_else(|| "Build proběhl, ale project-eden-server.exe se nenašel.".to_string())
 }
 
 fn open_dashboard(port: &str) {

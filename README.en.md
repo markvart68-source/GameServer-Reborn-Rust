@@ -16,7 +16,8 @@ Windows and Ubuntu, with no need to install Rust:
 
 - `Project-Eden-v0.1.0-alpha.9-windows-x64.zip` – unzip and
   double-click `Project-Eden.exe` (the launcher with the chocolate
-  donut icon); the dashboard opens in your browser.
+  donut icon; the server itself is `project-eden-server.exe`);
+  the dashboard opens in your browser.
 - `Project-Eden-v0.1.0-alpha.9-ubuntu-x64.tar.gz` – unzip and run
   `./start-ubuntu.sh`.
 - `SHA256SUMS.txt` – package checksums.
@@ -90,7 +91,7 @@ You need the Rust toolchain (stable, edition 2024):
 
 ```sh
 cargo build --release
-./target/release/project-eden
+./target/release/project-eden-server
 # or for development: cargo run --release
 ```
 

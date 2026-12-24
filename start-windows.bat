@@ -8,7 +8,10 @@ cd /d "%~dp0"
 if not defined LISTEN_PORT set LISTEN_PORT=4242
 
 set "BIN="
-if exist "project-eden.exe" set "BIN=project-eden.exe"
+if exist "project-eden-server.exe" set "BIN=project-eden-server.exe"
+if not defined BIN if exist "target\release\project-eden-server.exe" set "BIN=target\release\project-eden-server.exe"
+rem Stary nazev serveru jen v target\release: vedle launcheru by
+rem "project-eden.exe" na Windows naslo samotny launcher Project-Eden.exe.
 if not defined BIN if exist "target\release\project-eden.exe" set "BIN=target\release\project-eden.exe"
 if not defined BIN if exist "gameserver-reborn.exe" set "BIN=gameserver-reborn.exe"
 
@@ -27,7 +30,7 @@ if not defined BIN (
         pause
         exit /b 1
     )
-    set "BIN=target\release\project-eden.exe"
+    set "BIN=target\release\project-eden-server.exe"
 )
 
 echo Spoustim Project Eden...
