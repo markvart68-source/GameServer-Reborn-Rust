@@ -35,3 +35,24 @@ jobs:
 
       - name: cargo test
         run: cargo test
+
+  docker:
+    name: docker build + smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t gameserver-reborn:ci .
+
+      - name: Smoke test kontejneru
+        run: |
+          docker run -d --name gsr -p 4242:4242 gameserver-reborn:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4242/health; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:4242/health
+          curl -fsS http://localhost:4242/ | grep -q "Hello, World!"
+          docker logs gsr
+          docker rm -f gsr
