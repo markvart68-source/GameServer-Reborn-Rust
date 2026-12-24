@@ -3,12 +3,14 @@
 ## Unreleased
 
 - **Discord aplikace je vestavěná v projektu**: ID oficiální
-  aplikace Project Eden (1585536383026466908) je hardcodované
-  natvrdo, takže pro Rich Presence stačí zapnout
+  aplikace Project Eden (1585536383026466908) i text aktivity
+  „Hosting Project Eden TSTO server by Avariss“ jsou
+  hardcodované natvrdo, takže pro Rich Presence stačí zapnout
   `discord_presence_enabled = true` – jediný přepínač,
   provozovatel nemusí zakládat vlastní aplikaci ani nic
-  dalšího nastavovat. Starý klíč `discord_app_id` v konfiguraci
-  se ignoruje. Funkce zůstává výchozí vypnutá.
+  dalšího nastavovat. Staré klíče `discord_app_id` a
+  `discord_presence_text` v konfiguraci se ignorují. Funkce
+  zůstává výchozí vypnutá.
 - Oprava hlavičky user dashboardu: po nahrání avataru se už
   vedle něj neukazuje i kolečko s počátečním písmenem jména
   (CSS `.ud-avatar` přebíjelo atribut `hidden`). Ukázky

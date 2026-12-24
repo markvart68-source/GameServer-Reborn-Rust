@@ -4,7 +4,7 @@
 //! se připojí k lokálně běžícímu Discord klientovi
 //! (unix socket `discord-ipc-0..9`, na Windows named pipe
 //! `\\.\pipe\discord-ipc-N`) a nastaví aktivitu: `details` =
-//! `discord_presence_text`, `state` = počet online hráčů a verze
+//! hardcodovaný text aktivity, `state` = počet online hráčů a verze
 //! serveru. Aktualizuje se každých 30 s a při změně počtu hráčů.
 //!
 //! Protokol (framing: opcode u32 LE + délka u32 LE + JSON) je
@@ -20,8 +20,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::app::AppState;
 
-/// Výchozí text aktivity (`details`), když config nic neříká.
-pub const DEFAULT_PRESENCE_TEXT: &str = "Hosting Project Eden TSTO server by Avariss";
+/// Text aktivity (`details`), hardcodovaný natvrdo stejně jako
+/// ID aplikace – v konfiguraci se nenastavuje.
+pub const PRESENCE_TEXT: &str = "Hosting Project Eden TSTO server by Avariss";
 
 /// ID oficiální Discord aplikace projektu Project Eden,
 /// hardcodované natvrdo – provozovatel nic nenastavuje,
@@ -146,7 +147,6 @@ async fn session_inner(
         if last_players != Some(players) || last_sent.elapsed() >= UPDATE_INTERVAL {
             let payload = set_activity_payload(
                 std::process::id(),
-                &state.config.discord_presence_text,
                 players,
                 env!("CARGO_PKG_VERSION"),
                 started_unix,
@@ -207,7 +207,6 @@ fn handshake_payload(app_id: &str) -> Value {
 
 fn set_activity_payload(
     pid: u32,
-    text: &str,
     players: usize,
     version: &str,
     started_unix: u64,
@@ -218,7 +217,7 @@ fn set_activity_payload(
         "args": {
             "pid": pid,
             "activity": {
-                "details": presence_details(text),
+                "details": PRESENCE_TEXT,
                 "state": presence_state(players, version),
                 "timestamps": { "start": started_unix },
                 "instance": true,
@@ -226,18 +225,6 @@ fn set_activity_payload(
         },
         "nonce": nonce,
     })
-}
-
-/// `details`: konfigurovaný text; prázdný = výchozí. Oříznutý
-/// na limit Discordu (128 znaků, ne bajtů).
-fn presence_details(text: &str) -> String {
-    let text = text.trim();
-    let text = if text.is_empty() {
-        DEFAULT_PRESENCE_TEXT
-    } else {
-        text
-    };
-    truncate_chars(text, MAX_TEXT_CHARS)
 }
 
 /// `state`: počet online hráčů (české skloňování) a verze.
@@ -379,7 +366,7 @@ mod tests {
     #[tokio::test]
     async fn frame_roundtrip_through_stream() {
         let (mut client, mut server) = tokio::io::duplex(4096);
-        let payload = set_activity_payload(4242, "text", 3, "0.1.0-alpha.3", 1_700_000_000, "n-1");
+        let payload = set_activity_payload(4242, 3, "0.1.0-alpha.3", 1_700_000_000, "n-1");
         write_frame(&mut client, OP_FRAME, &payload).await.unwrap();
         let (opcode, decoded) = read_frame(&mut server).await.unwrap();
         assert_eq!(opcode, OP_FRAME);
@@ -402,14 +389,7 @@ mod tests {
             handshake_payload("123456789012345678"),
             json!({ "v": 1, "client_id": "123456789012345678" })
         );
-        let payload = set_activity_payload(
-            99,
-            DEFAULT_PRESENCE_TEXT,
-            1,
-            "0.1.0-alpha.3",
-            1_700_000_000,
-            "nonce-1",
-        );
+        let payload = set_activity_payload(99, 1, "0.1.0-alpha.3", 1_700_000_000, "nonce-1");
         assert_eq!(payload["cmd"], "SET_ACTIVITY");
         assert_eq!(payload["args"]["pid"], 99);
         assert_eq!(
@@ -428,15 +408,11 @@ mod tests {
     }
 
     #[test]
-    fn state_pluralization_and_details_fallback() {
+    fn state_pluralization() {
         assert_eq!(presence_state(0, "1.0"), "0 hráčů online · verze 1.0");
         assert_eq!(presence_state(2, "1.0"), "2 hráči online · verze 1.0");
         assert_eq!(presence_state(5, "1.0"), "5 hráčů online · verze 1.0");
-        assert_eq!(presence_details(""), DEFAULT_PRESENCE_TEXT);
-        assert_eq!(presence_details("  Můj server  "), "Můj server");
-        // Limit je v znacích, ne bajtech (diakritika se nerozbije).
-        let long = "á".repeat(200);
-        assert_eq!(presence_details(&long).chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(PRESENCE_TEXT, "Hosting Project Eden TSTO server by Avariss");
     }
 
     #[test]

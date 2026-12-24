@@ -236,21 +236,23 @@ leaderboard_enabled = true
 avatars_enabled = true
 # Discord Rich Presence (volitelné, výchozí vypnuto): server přes
 # lokální Discord IPC nastaví aktivitu v Discord klientovi běžícím
-# na stejném počítači (details = text níže, state = počet online
+# na stejném počítači (details = hardcodovaný text „Hosting Project
+# Eden TSTO server by Avariss“, state = počet online
 # hráčů + verze serveru; aktualizace každých 30 s a při změně
 # počtu hráčů). V Dockeru/na serveru bez Discordu nemá smysl.
 # Selhání (Discord neběží) server nikdy neshodí
 # ani nezpomalí – jen se zaloguje a zkouší se to znovu.
 # EN: Discord Rich Presence (optional, off by default): via local Discord IPC
 # EN: the server sets an activity in the Discord client running on the same
-# EN: computer (details = text below, state = online player count + server
+# EN: computer (details = hardcoded "Hosting Project Eden TSTO server
+# EN: by Avariss", state = online player count + server
 # EN: version; updated every 30 s and when the player count changes). Pointless
 # EN: in Docker/on a server without Discord. Failure (Discord not running)
 # EN: never crashes or slows the server – it is only logged and retried.
-# Discord aplikace je vestavěná v projektu (ID hardcodované),
-# stačí zapnout výše. Starý klíč discord_app_id se ignoruje.
-# EN: The Discord application is built into the project (hardcoded
-# EN: ID), just enable it above. The old discord_app_id key is ignored.
+# Discord aplikace i text aktivity jsou vestavěné v projektu
+# (hardcodované), tohle je jediný přepínač. Staré klíče
+# discord_app_id a discord_presence_text se ignorují.
+# EN: The Discord application and activity text are built into the
+# EN: project (hardcoded); this is the only switch. The old
+# EN: discord_app_id and discord_presence_text keys are ignored.
 discord_presence_enabled = false
-# Text aktivity; prázdný = výchozí text níže.
-discord_presence_text = "Hosting Project Eden TSTO server by Avariss"

@@ -833,7 +833,7 @@ update_channel = "stable"  # "stable" | "alpha"
 
 Optional, off by default. When the server runs on a computer where
 the Discord client also runs, it can set a Rich Presence activity
-in it ("Playing …" on your profile): text from the configuration
+in it ("Playing …" on your profile): the built-in activity text
 and, as the state, the online player count and server version,
 with the time since server start. It updates every 30 s and when
 the player count changes. Communication goes over local Discord
@@ -846,21 +846,19 @@ Settings in `config.toml`:
 
 ```toml
 discord_presence_enabled = true
-discord_presence_text = "Hosting Project Eden TSTO server by Avariss"
 ```
 
-The Discord application is built right into the project (its ID
-is hardcoded), so just enable `discord_presence_enabled = true`
+The Discord application and the activity text ("Hosting Project
+Eden TSTO server by Avariss") are built right into the project
+(hardcoded), so just enable `discord_presence_enabled = true`
 (also possible via the environment
-`GSR_DISCORD_PRESENCE_ENABLED` / `GSR_DISCORD_PRESENCE_TEXT`),
-restart the server and keep the Discord client running on the
-same computer (with "Display current activity" enabled in
-Discord). The old `discord_app_id` key in an older
-`config.toml` is ignored and harmless.
+`GSR_DISCORD_PRESENCE_ENABLED`), restart the server and keep the
+Discord client running on the same computer (with "Display
+current activity" enabled in Discord). The old
+`discord_app_id` and `discord_presence_text` keys in an older
+`config.toml` are ignored and harmless.
 
 Failure never affects server operation: Discord not running is
 only logged (without repeated spam)
 and the connection is retried with increasing intervals, so after
-Discord starts the activity is set by itself. Text longer than
-128 characters is truncated (Discord's limit); empty text uses the
-default.
+Discord starts the activity is set by itself.

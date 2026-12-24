@@ -272,15 +272,14 @@ pub struct Config {
     /// Discord Rich Presence (viz `discord_presence`): false
     /// (výchozí) = nic; true = server přes lokální Discord IPC
     /// nastaví aktivitu v běžícím Discord klientovi na stejném
-    /// počítači. ID Discord aplikace je hardcodované
-    /// (`discord_presence::APP_ID`), tohle je jediný přepínač;
-    /// selhání (Discord neběží) běh serveru nikdy neovlivní.
-    /// Starý klíč `discord_app_id` v configu se ignoruje.
+    /// počítači. ID Discord aplikace i text aktivity
+    /// („Hosting Project Eden TSTO server by Avariss“) jsou
+    /// hardcodované (`discord_presence::APP_ID` /
+    /// `PRESENCE_TEXT`), tohle je jediný přepínač; selhání
+    /// (Discord neběží) běh serveru nikdy neovlivní. Staré
+    /// klíče `discord_app_id` a `discord_presence_text`
+    /// v configu se ignorují.
     pub discord_presence_enabled: bool,
-    /// Text aktivity (`details` v Rich Presence). Výchozí
-    /// "Hosting Project Eden TSTO server by Avariss"; stav
-    /// (`state`) server doplní sám: počet online hráčů a verzi.
-    pub discord_presence_text: String,
 }
 
 impl Default for Config {
@@ -346,7 +345,6 @@ impl Default for Config {
             backup_remote_directory: String::new(),
             backup_alert_email: String::new(),
             discord_presence_enabled: false,
-            discord_presence_text: crate::discord_presence::DEFAULT_PRESENCE_TEXT.to_owned(),
         }
     }
 }
@@ -574,9 +572,6 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_DISCORD_PRESENCE_ENABLED") {
             self.discord_presence_enabled = parse_env("GSR_DISCORD_PRESENCE_ENABLED", &v)?;
         }
-        if let Ok(v) = std::env::var("GSR_DISCORD_PRESENCE_TEXT") {
-            self.discord_presence_text = v;
-        }
         Ok(())
     }
 }
@@ -625,10 +620,6 @@ mod tests {
         assert!(c.backup_remote_password.is_empty());
         assert!(c.backup_alert_email.is_empty());
         assert!(!c.discord_presence_enabled);
-        assert_eq!(
-            c.discord_presence_text,
-            "Hosting Project Eden TSTO server by Avariss"
-        );
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 
@@ -703,15 +694,19 @@ mod tests {
         )
         .unwrap();
         assert!(config.discord_presence_enabled);
-        assert_eq!(config.discord_presence_text, "Můj TSTO server");
         // Starý config bez Discord klíčů: výchozí vypnuto.
         let old: Config = toml::from_str("listen_port = 4242\n").unwrap();
         assert!(!old.discord_presence_enabled);
-        // Starý klíč discord_app_id (i prázdný) se ignoruje,
-        // parsování kvůli němu nesmí spadnout – ID je
-        // hardcodované v discord_presence::APP_ID.
-        let legacy: Config =
-            toml::from_str("discord_presence_enabled = true\ndiscord_app_id = \"\"\n").unwrap();
+        // Staré klíče discord_app_id (i prázdný) a
+        // discord_presence_text se ignorují, parsování kvůli
+        // nim nesmí spadnout – ID i text jsou hardcodované
+        // v discord_presence::APP_ID / PRESENCE_TEXT.
+        let legacy: Config = toml::from_str(
+            "discord_presence_enabled = true\n\
+             discord_app_id = \"\"\n\
+             discord_presence_text = \"Cokoliv\"\n",
+        )
+        .unwrap();
         assert!(legacy.discord_presence_enabled);
     }
 }

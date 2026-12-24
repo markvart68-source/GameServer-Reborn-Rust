@@ -801,7 +801,7 @@ update_channel = "stable"  # "stable" | "alpha"
 
 Volitelné, výchozí vypnuté. Když server běží na počítači, kde
 běží i Discord klient, umí v něm nastavit Rich Presence aktivitu
-(„Playing …“ u tvého profilu): text z konfigurace a jako stav
+(„Playing …“ u tvého profilu): vestavěný text aktivity a jako stav
 počet online hráčů a verzi serveru, s časem od startu serveru.
 Aktualizuje se každých 30 s a při změně počtu hráčů. Komunikace
 jde přes lokální Discord IPC (unix socket `discord-ipc-0..9`,
@@ -813,21 +813,19 @@ Nastavení v `config.toml`:
 
 ```toml
 discord_presence_enabled = true
-discord_presence_text = "Hosting Project Eden TSTO server by Avariss"
 ```
 
-Discord aplikace je vestavěná přímo v projektu (její ID je
-hardcodované), takže stačí zapnout
+Discord aplikace i text aktivity („Hosting Project Eden TSTO
+server by Avariss“) jsou vestavěné přímo v projektu
+(hardcodované), takže stačí zapnout
 `discord_presence_enabled = true` (lze i přes prostředí
-`GSR_DISCORD_PRESENCE_ENABLED` / `GSR_DISCORD_PRESENCE_TEXT`),
-restartovat server a mít spuštěný Discord klient na stejném
-počítači (a v Discordu zapnuté „Display current activity“).
-Starý klíč `discord_app_id` ve starším `config.toml` se
-ignoruje, ničemu nevadí.
+`GSR_DISCORD_PRESENCE_ENABLED`), restartovat server a mít
+spuštěný Discord klient na stejném počítači (a v Discordu
+zapnuté „Display current activity“). Staré klíče
+`discord_app_id` a `discord_presence_text` ve starším
+`config.toml` se ignorují, ničemu nevadí.
 
 Selhání nikdy neovlivní běh serveru: neběžící Discord se jen
 zaloguje (bez opakovaného spamu)
 a připojení se zkouší znovu s rostoucím odstupem, takže po
-spuštění Discordu se aktivita nastaví sama. Text delší než
-128 znaků se ořízne (limit Discordu), prázdný text použije
-výchozí.
+spuštění Discordu se aktivita nastaví sama.
