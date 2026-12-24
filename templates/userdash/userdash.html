@@ -1,53 +1,94 @@
 {% extends "userdash/base.html" %}
-{% block title %}Home{% endblock %}
+{% block title %}{{ ui.t.ud_account }}{% endblock %}
 {% block content %}
-<h1>User Dashboard</h1>
-<p>Username: <strong id="username">Loading…</strong><br>
-Email: <strong id="email">Loading…</strong></p>
-<p class="dash-msg" id="msg" role="alert"></p>
-
-<h2>Account</h2>
-<div class="dash-row">
-  <input id="new-username" placeholder="New username">
-  <button onclick="changeUsername()">Change username</button>
-</div>
-<div class="dash-row">
-  <input id="new-email" type="email" placeholder="New email">
-  <button onclick="changeEmail()">Change email</button>
-</div>
-<div class="dash-row">
-  <a href="/userdash/api/exportTown">Export town</a>
-  <label>Import town <input type="file" accept=".land" onchange="uploadTown(this)"></label>
-</div>
-<p>Importing a town from the original server: export it there first
-(Export town), then pick the exported .land file here. The file is
-validated before saving – an invalid file is rejected and your
-current town stays unchanged; before overwriting, the current town
-is backed up next to it as &lt;file&gt;.bak-&lt;time&gt;. Do not be
-in the game while importing.</p>
-<div class="dash-row">
-  <button onclick="logout()">Logout</button>
-  <button onclick="deleteAccount()">Delete account</button>
-</div>
-
-<section id="leaderboard-section" hidden>
-<h2>Leaderboard</h2>
-<table class="dash-table"><thead><tr><th>#</th><th>Player</th><th>Level</th></tr></thead>
-<tbody id="leaderboard"></tbody></table>
+<section class="ud-hero">
+  <div class="ud-avatar" id="avatar" aria-hidden="true">?</div>
+  <div class="ud-hero-text">
+    <p class="ud-kicker">{{ ui.t.ud_title }}</p>
+    <h1 id="username">{{ ui.t.loading }}</h1>
+    <p class="ud-email" id="email">{{ ui.t.loading }}</p>
+  </div>
+  <button class="btn btn-secondary" onclick="logout()">{{ ui.t.logout }}</button>
 </section>
 
-<h2>Friends</h2>
-<div class="dash-row">
-  <input id="friend-search" placeholder="Search username">
-  <button onclick="searchFriend()">Search</button>
-  <span id="search-result"></span>
+<p class="dash-msg" id="msg" role="alert"></p>
+
+<div class="ud-grid">
+  <section class="ud-card">
+    <h2>{{ ui.t.ud_account }}</h2>
+    <div class="ud-field">
+      <label for="new-username">{{ ui.t.col_username }}</label>
+      <div class="ud-row">
+        <input id="new-username" type="text" placeholder="{{ ui.t.ud_new_username_ph }}">
+        <button class="btn" onclick="changeUsername()">{{ ui.t.ud_change_username }}</button>
+      </div>
+    </div>
+    <div class="ud-field">
+      <label for="new-email">{{ ui.t.email }}</label>
+      <div class="ud-row">
+        <input id="new-email" type="email" placeholder="{{ ui.t.ud_new_email_ph }}">
+        <button class="btn" onclick="changeEmail()">{{ ui.t.ud_change_email }}</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="ud-card">
+    <h2>{{ ui.t.ud_town }}</h2>
+    <p class="ud-muted">{{ ui.t.ud_town_intro }}</p>
+    <div class="ud-row">
+      <a class="btn btn-secondary" href="/userdash/api/exportTown">{{ ui.t.export_town }}</a>
+      <label class="btn btn-secondary" for="town-file">{{ ui.t.import_town }}</label>
+      <input id="town-file" type="file" accept=".land" onchange="uploadTown(this)" hidden>
+    </div>
+  </section>
+
+  <section class="ud-card" id="leaderboard-section" hidden>
+    <h2>{{ ui.t.ud_leaderboard }}</h2>
+    <div class="ud-table-wrap">
+      <table class="dash-table">
+        <thead><tr><th>#</th><th>{{ ui.t.col_player }}</th><th>{{ ui.t.ud_col_level }}</th></tr></thead>
+        <tbody id="leaderboard"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="ud-card ud-card-wide">
+    <h2>{{ ui.t.ud_friends }}</h2>
+    <div class="ud-row">
+      <input id="friend-search" type="text" placeholder="{{ ui.t.ud_friend_search_ph }}">
+      <button class="btn" onclick="searchFriend()">{{ ui.t.search }}</button>
+    </div>
+    <div class="ud-search-result" id="search-result" hidden></div>
+    <div class="ud-friends-grid">
+      <div>
+        <h3>{{ ui.t.ud_your_friends }}</h3>
+        <div class="ud-table-wrap">
+          <table class="dash-table"><tbody id="friends"></tbody></table>
+        </div>
+      </div>
+      <div>
+        <h3>{{ ui.t.ud_pending_received }}</h3>
+        <div class="ud-table-wrap">
+          <table class="dash-table"><tbody id="pending-received"></tbody></table>
+        </div>
+      </div>
+      <div>
+        <h3>{{ ui.t.ud_pending_sent }}</h3>
+        <div class="ud-table-wrap">
+          <table class="dash-table"><tbody id="pending-sent"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="ud-card ud-card-wide ud-danger">
+    <h2>{{ ui.t.ud_danger_zone }}</h2>
+    <p class="ud-muted">{{ ui.t.ud_delete_intro }}</p>
+    <div class="ud-row">
+      <button class="btn btn-danger" onclick="deleteAccount()">{{ ui.t.ud_delete_account }}</button>
+    </div>
+  </section>
 </div>
-<h3>Your friends</h3>
-<table class="dash-table"><tbody id="friends"></tbody></table>
-<h3>Pending received</h3>
-<table class="dash-table"><tbody id="pending-received"></tbody></table>
-<h3>Pending sent</h3>
-<table class="dash-table"><tbody id="pending-sent"></tbody></table>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -57,6 +98,8 @@ async function loadAccount(){
   if (!r.ok) { msg(r.text); return; }
   document.getElementById('username').textContent = r.data.username;
   document.getElementById('email').textContent = r.data.email;
+  document.getElementById('avatar').textContent =
+    (r.data.username || '?').trim().charAt(0) || '?';
 }
 async function changeUsername(){
   const username = document.getElementById('new-username').value;
@@ -70,45 +113,53 @@ async function changeEmail(){
 }
 async function uploadTown(input){
   if (!input.files.length) return;
-  if (!confirm('Import town from ' + input.files[0].name + '? Your current town will be backed up first.')) { input.value = ''; return; }
+  if (!confirm(T.importConfirm + ' ' + input.files[0].name + '?')) { input.value = ''; return; }
   const form = new FormData(); form.append('town', input.files[0]);
   const res = await fetch('/userdash/api/uploadTown', {method:'POST', body: form});
   msg(await res.text());
+  input.value = '';
 }
 async function logout(){
   await api('/userdash/api/logout', {method:'POST', body:'{}'});
   location.href = '/userdash';
 }
 async function deleteAccount(){
-  if (!confirm('Delete your account including your town?')) return;
+  if (!confirm(T.deleteConfirm)) return;
   const r = await api('/userdash/api/deleteAccount', {method:'POST', body:'{}'});
   msg(r.text);
   if (r.ok) location.href = '/userdash';
 }
+function emptyRow(text, cols){
+  return `<tr><td class="ud-empty" colspan="${cols}">${esc(text)}</td></tr>`;
+}
 async function loadFriends(){
   const list = await api('/userdash/api/friends/list');
   if (list.ok) document.getElementById('friends').innerHTML =
-    list.data.friends.map(f => `<tr><td>${esc(f.username)}</td>
-      <td>${f.isOnline ? 'online' : 'offline'}</td>
-      <td><button onclick="removeFriend('${esc(f.mayhemId)}')">Remove</button></td></tr>`).join('');
+    list.data.friends.length ? list.data.friends.map(f => `<tr><td>${esc(f.username)}</td>
+      <td><span class="ud-status${f.isOnline ? ' online' : ''}">${f.isOnline ? T.online : T.offline}</span></td>
+      <td class="ud-actions"><button class="btn btn-secondary btn-small" onclick="removeFriend('${esc(f.mayhemId)}')">${T.remove}</button></td></tr>`).join('')
+    : emptyRow(T.noFriends, 3);
   const recv = await api('/userdash/api/friends/pending-received');
   if (recv.ok) document.getElementById('pending-received').innerHTML =
-    recv.data.pending.map(p => `<tr><td>${esc(p.username)}</td>
-      <td><button onclick="acceptFriend('${esc(p.mayhemId)}')">Accept</button>
-      <button onclick="rejectFriend('${esc(p.mayhemId)}')">Reject</button></td></tr>`).join('');
+    recv.data.pending.length ? recv.data.pending.map(p => `<tr><td>${esc(p.username)}</td>
+      <td class="ud-actions"><button class="btn btn-small" onclick="acceptFriend('${esc(p.mayhemId)}')">${T.accept}</button>
+      <button class="btn btn-secondary btn-small" onclick="rejectFriend('${esc(p.mayhemId)}')">${T.reject}</button></td></tr>`).join('')
+    : emptyRow(T.noPending, 2);
   const sent = await api('/userdash/api/friends/pending-sent');
   if (sent.ok) document.getElementById('pending-sent').innerHTML =
-    sent.data.pending.map(p => `<tr><td>${esc(p.username)}</td></tr>`).join('');
+    sent.data.pending.length ? sent.data.pending.map(p => `<tr><td>${esc(p.username)}</td></tr>`).join('')
+    : emptyRow(T.noPending, 1);
 }
 async function searchFriend(){
   const username = document.getElementById('friend-search').value;
   const r = await api('/userdash/api/friends/search', {method:'POST', body: JSON.stringify({username})});
   const el = document.getElementById('search-result');
+  el.hidden = false;
   if (!r.ok) { el.textContent = (r.data && r.data.error) || r.text; return; }
   if (!r.data.found) { el.textContent = r.data.message; return; }
-  el.innerHTML = esc(r.data.user.username) + ' (' + esc(r.data.relationshipStatus) + ') ' +
+  el.innerHTML = '<strong>' + esc(r.data.user.username) + '</strong> <span class="ud-muted">(' + esc(r.data.relationshipStatus) + ')</span> ' +
     (r.data.relationshipStatus === 'none'
-      ? `<button onclick="sendRequest('${esc(r.data.user.mayhemId)}')">Send request</button>` : '');
+      ? `<button class="btn btn-small" onclick="sendRequest('${esc(r.data.user.mayhemId)}')">${T.sendRequest}</button>` : '');
 }
 async function sendRequest(targetMayhemId){
   const r = await api('/userdash/api/friends/send-request', {method:'POST', body: JSON.stringify({targetMayhemId})});

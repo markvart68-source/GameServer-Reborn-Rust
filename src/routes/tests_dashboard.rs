@@ -799,13 +799,30 @@ async fn admin_api_users_savefiles_config_and_logs() {
 async fn user_dashboard_account_and_town_flow() {
     let fx = fixture();
 
+    // User dashboard sdílí jazyk/vzhled s admin dashboardem:
+    // výchozí čeština, angličtina přes cookie dash_lang.
     let response = call(&fx.app, "GET", "/userdash", &[], Body::empty()).await;
     assert_eq!(response.status, StatusCode::OK);
-    assert!(response.text().contains("You are not logged in."));
+    assert!(response.text().contains("Nejsi přihlášený."));
+    assert!(
+        response
+            .text()
+            .contains(r#"<html lang="cs" data-theme="auto">"#)
+    );
     let response = call(&fx.app, "GET", "/userdash/login", &[], Body::empty()).await;
-    assert!(response.text().contains("<h1>Login</h1>"));
+    assert!(response.text().contains("<h1>Přihlášení</h1>"));
     let response = call(&fx.app, "GET", "/userdash/signup", &[], Body::empty()).await;
-    assert!(response.text().contains("<h1>Sign up</h1>"));
+    assert!(response.text().contains("<h1>Registrace</h1>"));
+    let en = [("cookie", "dash_lang=en; dash_theme=light")];
+    let response = call(&fx.app, "GET", "/userdash", &en, Body::empty()).await;
+    assert!(response.text().contains("You are not logged in."));
+    assert!(
+        response
+            .text()
+            .contains(r#"<html lang="en" data-theme="light">"#)
+    );
+    let response = call(&fx.app, "GET", "/userdash/login", &en, Body::empty()).await;
+    assert!(response.text().contains("<h1>Login</h1>"));
 
     let response = call_json(
         &fx.app,
@@ -842,8 +859,9 @@ async fn user_dashboard_account_and_town_flow() {
     let cookie = user_cookie(&fx.app, "lisa@example.test").await;
     let auth = [("cookie", cookie.as_str())];
     let response = call(&fx.app, "GET", "/userdash", &auth, Body::empty()).await;
-    assert!(response.text().contains("<h1>User Dashboard</h1>"));
-    assert!(!response.text().contains("You are not logged in."));
+    assert!(response.text().contains("Uživatelský dashboard"));
+    assert!(response.text().contains("Nebezpečná zóna"));
+    assert!(!response.text().contains("Nejsi přihlášený."));
 
     let response = call(
         &fx.app,

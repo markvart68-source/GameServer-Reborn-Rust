@@ -1,7 +1,14 @@
 {% extends "userdash/base.html" %}
-{% block title %}Welcome{% endblock %}
+{% block title %}{{ ui.t.ud_title }}{% endblock %}
 {% block content %}
-<h1>User Dashboard</h1>
-<p>You are not logged in.</p>
-<p><a href="/userdash/login">Login</a> · <a href="/userdash/signup">Sign up</a></p>
+<section class="ud-auth">
+  <div class="ud-auth-banner">
+    <h1>{{ ui.t.ud_title }}</h1>
+    <p>{{ ui.t.ud_not_logged_in }}</p>
+  </div>
+  <div class="ud-auth-body">
+    <a class="btn btn-block" href="/userdash/login">{{ ui.t.login_title }}</a>
+    <p class="ud-auth-alt">{{ ui.t.ud_no_account }} <a href="/userdash/signup">{{ ui.t.ud_signup }}</a></p>
+  </div>
+</section>
 {% endblock %}

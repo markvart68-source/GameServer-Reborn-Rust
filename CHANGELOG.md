@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Předělaný user dashboard** (`/userdash` včetně přihlášení
+  a registrace): místo textu přes celostránkový obrázek pozadí
+  jsou sekce v kartách s pevným pozadím ve stylu admin
+  dashboardu (hlavička s uživatelem – obrázek jen jako banner
+  s překryvem, Účet, Moje město s exportem/importem, Žebříček,
+  Přátelé a vizuálně oddělená nebezpečná zóna se smazáním
+  účtu). Čeština/angličtina a světlý/tmavý režim přes stejné
+  cookies `dash_lang` / `dash_theme` a přepínače jako admin
+  dashboard, mobilně responzivní. Funkce, formuláře, endpointy
+  i názvy polí beze změny.
+
 ## v0.1.0-alpha.5 — 2026-12-24
 
 - **Živá konzole** v admin dashboardu (`/dashboard/console`):

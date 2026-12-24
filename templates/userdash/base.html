@@ -1,21 +1,35 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ ui.lang }}" data-theme="{{ ui.theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>User Dashboard | {% block title %}Home{% endblock %}</title>
+<title>{{ ui.t.ud_title }} | {% block title %}{{ ui.t.ud_account }}{% endblock %}</title>
 <link rel="stylesheet" href="/dashboard/assets/userdash.css">
-<style>
-  .dash-row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.5rem 0}
-  .dash-msg{min-height:1.2em} input,button{padding:.4rem .6rem}
-  .dash-table{width:100%;border-collapse:collapse}.dash-table td,.dash-table th{padding:.4rem .6rem;text-align:left}
-</style>
 </head>
 <body>
-<main class="content-container"><div class="content-wrapper">
+<header class="ud-topbar">
+  <a class="ud-brand" href="/userdash">Project Eden</a>
+  {% include "dashboard/prefs.html" %}
+</header>
+<main class="ud-main">
 {% block content %}{% endblock %}
-</div></main>
+</main>
 <script>
+// Dynamické texty (tlačítka v tabulkách, potvrzení) ve
+// zvoleném jazyce; odpovědi API se nepřekládají.
+// Texty v T nesmí obsahovat znak " (rozbil by JS řetězec).
+const T = {
+  remove: "{{ ui.t.remove }}",
+  accept: "{{ ui.t.ud_accept }}",
+  reject: "{{ ui.t.ud_reject }}",
+  sendRequest: "{{ ui.t.ud_send_request }}",
+  online: "{{ ui.t.ud_online }}",
+  offline: "{{ ui.t.ud_offline }}",
+  noFriends: "{{ ui.t.ud_no_friends }}",
+  noPending: "{{ ui.t.ud_no_pending }}",
+  importConfirm: "{{ ui.t.ud_import_confirm }}",
+  deleteConfirm: "{{ ui.t.ud_delete_confirm }}"
+};
 async function api(path, opts) {
   const res = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
   const text = await res.text();

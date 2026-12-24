@@ -132,9 +132,11 @@ Server standardně naslouchá na portu 4242:
   v postranním menu
 - User dashboard na `/userdash` (registrace a přihlášení e-mailem
   s ověřovacím kódem, změna jména/e-mailu, import/export města,
-  správa přátel, smazání účtu) a API pod `/userdash/api/...`
-  (sdílené dashboard API je jako v originálu mountované pod oběma
-  prefixy)
+  žebříček, správa přátel, smazání účtu) v kartách ve stylu
+  admin dashboardu, česky/anglicky a světlý/tmavý režim přes
+  stejné přepínače (cookies `dash_lang` / `dash_theme`), a API
+  pod `/userdash/api/...` (sdílené dashboard API je jako
+  v originálu mountované pod oběma prefixy)
 
 Herní JSON konfigurace se čtou z `configs/` a directions z
 `directions/` (cesty lze změnit v config.toml klíči
@@ -346,11 +348,11 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   spuštěním a hlavní dynamická tlačítka v tabulkách. Nepřeložené
   zůstávají odpovědi a chybové zprávy API (tvar kompatibilní
   s originálem), názvy konfiguračních klíčů, obsah logů a audit
-  logu a některé potvrzovací hlášky v JS. User dashboard zůstává
-  anglicky jako dosud.
+  logu a některé potvrzovací hlášky v JS. Stejný jazyk a vzhled
+  (včetně přepínačů v horní liště) má i user dashboard.
 - Import města z originálu jedním kliknutím: v admin dashboardu
   v sekci **Uložená města** u vybraného hráče tlačítko
-  *Importovat město* (v user dashboardu *Import town* pro vlastní
+  *Importovat město* (v user dashboardu totéž pro vlastní
   město) – vybere se soubor `.land` exportovaný z původního
   serveru (tam tlačítko Export town, případně soubor
   `data/<mayhemId>/<mayhemId>.land`). Soubor se před uložením

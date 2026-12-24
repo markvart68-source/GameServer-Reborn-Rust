@@ -12,6 +12,11 @@
 //! TSTO API (originál při samotném TSTO kód nekontroloval).
 //! Bez obojího se kód neposílá ani nekontroluje, jako v originálu
 //! – pro veřejný provoz proto SMTP/TSTO zapněte.
+//!
+//! Vzhled a jazyk sdílí s admin dashboardem: karty na pevném
+//! pozadí (obrázek jen jako banner s překryvem), čeština/
+//! angličtina a světlý/tmavý režim přes cookies `dash_lang`
+//! a `dash_theme` (viz [`super::dashboard_ui`]).
 
 use askama::Template;
 use axum::Router;
@@ -26,6 +31,7 @@ use serde_json::{Value, json};
 use super::common::blocking;
 use super::dashboard::{cookie_secure_suffix, cookie_value};
 use super::dashboard_api::{export_town_file, read_town_upload, write_town_file};
+use super::dashboard_ui::Ui;
 use crate::app::AppState;
 use crate::db::UserRecord;
 
@@ -43,19 +49,27 @@ fn render<T: Template>(template: T) -> Response {
 
 #[derive(Template)]
 #[template(path = "userdash/userdash.html")]
-struct UserdashPage;
+struct UserdashPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "userdash/login.html")]
-struct LoginPage;
+struct LoginPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "userdash/signup.html")]
-struct SignupPage;
+struct SignupPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "userdash/unauthed.html")]
-struct UnauthedPage;
+struct UnauthedPage {
+    ui: Ui,
+}
 
 fn json_body(body: &Bytes) -> Value {
     serde_json::from_slice(body).unwrap_or_else(|_| json!({}))
@@ -74,22 +88,27 @@ fn user_from_cookie(state: &AppState, headers: &HeaderMap) -> Option<UserRecord>
 }
 
 async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let ui = Ui::from_headers(&headers);
     blocking(move || {
         if user_from_cookie(&state, &headers).is_some() {
-            render(UserdashPage)
+            render(UserdashPage { ui })
         } else {
-            render(UnauthedPage)
+            render(UnauthedPage { ui })
         }
     })
     .await
 }
 
-async fn login_page() -> Response {
-    render(LoginPage)
+async fn login_page(headers: HeaderMap) -> Response {
+    render(LoginPage {
+        ui: Ui::from_headers(&headers),
+    })
 }
 
-async fn signup_page() -> Response {
-    render(SignupPage)
+async fn signup_page(headers: HeaderMap) -> Response {
+    render(SignupPage {
+        ui: Ui::from_headers(&headers),
+    })
 }
 
 async fn signup(State(state): State<AppState>, body: Bytes) -> Response {
