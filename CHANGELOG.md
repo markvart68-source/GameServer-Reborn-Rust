@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Discord aplikace je součástí projektu**: výchozí
+  `discord_app_id` je ID oficiální aplikace Project Eden
+  (1585536383026466908), takže pro Rich Presence stačí zapnout
+  `discord_presence_enabled = true` a provozovatel nemusí
+  zakládat vlastní aplikaci na Discord Developer Portal.
+  Vlastní ID jde dál nastavit v konfiguraci, prázdné ID
+  presence vypne. Funkce zůstává výchozí vypnutá.
 - Oprava hlavičky user dashboardu: po nahrání avataru se už
   vedle něj neukazuje i kolečko s počátečním písmenem jména
   (CSS `.ud-avatar` přebíjelo atribut `hidden`). Ukázky

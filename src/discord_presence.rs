@@ -1,8 +1,7 @@
 //! Volitelný Discord Rich Presence přes lokální Discord IPC.
 //!
-//! Když je zapnutý (`discord_presence_enabled = true` a vyplněné
-//! `discord_app_id` z vlastní aplikace na Discord Developer
-//! Portal), server se připojí k lokálně běžícímu Discord klientovi
+//! Když je zapnutý (`discord_presence_enabled = true`), server
+//! se připojí k lokálně běžícímu Discord klientovi
 //! (unix socket `discord-ipc-0..9`, na Windows named pipe
 //! `\\.\pipe\discord-ipc-N`) a nastaví aktivitu: `details` =
 //! `discord_presence_text`, `state` = počet online hráčů a verze
@@ -23,6 +22,14 @@ use crate::app::AppState;
 
 /// Výchozí text aktivity (`details`), když config nic neříká.
 pub const DEFAULT_PRESENCE_TEXT: &str = "Hosting Project Eden TSTO server by Avariss";
+
+/// ID oficiální Discord aplikace projektu Project Eden. Je to
+/// výchozí hodnota `discord_app_id`, takže provozovatel nemusí
+/// zakládat vlastní aplikaci na Discord Developer Portal;
+/// v konfiguraci jde přepsat vlastním ID (prázdné = presence
+/// se nenastaví). ID aplikace není tajemství – Discord ho
+/// ukazuje každému, kdo aktivitu vidí.
+pub const DEFAULT_APP_ID: &str = "1585536383026466908";
 
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;

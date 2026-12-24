@@ -813,20 +813,26 @@ Nastavení v `config.toml`:
 
 ```toml
 discord_presence_enabled = true
-discord_app_id = ""   # Application ID vlastní aplikace (viz níže)
+discord_app_id = "1585536383026466908"   # oficiální aplikace projektu (výchozí)
 discord_presence_text = "Hosting Project Eden TSTO server by Avariss"
 ```
 
-1. Na [Discord Developer Portal](https://discord.com/developers/applications)
-   vytvoř novou aplikaci – její **název** se v Discordu ukáže
-   jako název aktivity (např. „Project Eden“), volitelně jí
-   v Rich Presence → Art Assets nahraj obrázek.
-2. Zkopíruj **Application ID** aplikace do `discord_app_id`
-   a zapni `discord_presence_enabled = true` (lze i přes
-   prostředí `GSR_DISCORD_PRESENCE_ENABLED` /
-   `GSR_DISCORD_APP_ID` / `GSR_DISCORD_PRESENCE_TEXT`).
-3. Restartuj server a měj spuštěný Discord klient na stejném
-   počítači (a v Discordu zapnuté „Display current activity“).
+Discord aplikace je součástí projektu: výchozí `discord_app_id`
+je ID oficiální aplikace Project Eden, takže stačí zapnout
+`discord_presence_enabled = true` (lze i přes prostředí
+`GSR_DISCORD_PRESENCE_ENABLED` / `GSR_DISCORD_APP_ID` /
+`GSR_DISCORD_PRESENCE_TEXT`), restartovat server a mít spuštěný
+Discord klient na stejném počítači (a v Discordu zapnuté
+„Display current activity“). Ve starším `config.toml` může být
+`discord_app_id = ""` – pak řádek smaž, nebo do něj vlož ID výše.
+
+Vlastní aplikace je volitelná: na
+[Discord Developer Portal](https://discord.com/developers/applications)
+vytvoř aplikaci (její **název** se v Discordu ukáže jako název
+aktivity, volitelně jí v Rich Presence → Art Assets nahraj
+obrázek) a její **Application ID** vlož do `discord_app_id`
+místo výchozího. Prázdné `discord_app_id = ""` presence
+vypne, i když je `discord_presence_enabled = true`.
 
 Selhání nikdy neovlivní běh serveru: neběžící Discord, chybějící
 nebo špatné app ID se jen zaloguje (bez opakovaného spamu)

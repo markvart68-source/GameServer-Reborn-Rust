@@ -248,12 +248,16 @@ avatars_enabled = true
 # EN: in Docker/on a server without Discord. Failure (Discord not running, bad
 # EN: app ID) never crashes or slows the server – it is only logged and retried.
 discord_presence_enabled = false
-# ID vlastní aplikace: na https://discord.com/developers/applications
-# vytvoř aplikaci (její název se v Discordu ukáže jako název
-# aktivity) a zkopíruj sem Application ID. Prázdné = nenastavovat.
-# EN: Your own application's ID: create an application at
-# EN: https://discord.com/developers/applications (its name shows in Discord as
-# EN: the activity name) and copy the Application ID here. Empty = do not set.
-discord_app_id = ""
+# ID Discord aplikace. Výchozí je oficiální aplikace projektu
+# Project Eden, vlastní zakládat netřeba. Můžeš přepsat ID vlastní
+# aplikace z https://discord.com/developers/applications (její
+# název se v Discordu ukáže jako název aktivity).
+# Prázdné = presence nenastavovat.
+# EN: Discord application ID. The default is the official Project
+# EN: Eden application, no need to create your own. You can override
+# EN: it with your own application's ID from
+# EN: https://discord.com/developers/applications (its name shows in
+# EN: Discord as the activity name). Empty = do not set presence.
+discord_app_id = "1585536383026466908"
 # Text aktivity; prázdný = výchozí text níže.
 discord_presence_text = "Hosting Project Eden TSTO server by Avariss"

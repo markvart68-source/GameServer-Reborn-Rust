@@ -275,11 +275,13 @@ pub struct Config {
     /// počítači. Vyžaduje `discord_app_id`; selhání (Discord
     /// neběží, špatné ID) běh serveru nikdy neovlivní.
     pub discord_presence_enabled: bool,
-    /// ID vlastní aplikace z Discord Developer Portal
-    /// (https://discord.com/developers/applications – vytvoř
-    /// aplikaci, zkopíruj Application ID; název aplikace se
-    /// v Discordu ukáže jako název aktivity). Prázdné (výchozí)
-    /// = presence se nenastaví.
+    /// ID Discord aplikace pro Rich Presence. Výchozí je ID
+    /// oficiální aplikace projektu Project Eden
+    /// (`discord_presence::DEFAULT_APP_ID`), takže vlastní
+    /// aplikaci na Discord Developer Portal zakládat netřeba.
+    /// Lze přepsat ID vlastní aplikace (její název se v Discordu
+    /// ukáže jako název aktivity); prázdné = presence se
+    /// nenastaví.
     pub discord_app_id: String,
     /// Text aktivity (`details` v Rich Presence). Výchozí
     /// "Hosting Project Eden TSTO server by Avariss"; stav
@@ -350,7 +352,7 @@ impl Default for Config {
             backup_remote_directory: String::new(),
             backup_alert_email: String::new(),
             discord_presence_enabled: false,
-            discord_app_id: String::new(),
+            discord_app_id: crate::discord_presence::DEFAULT_APP_ID.to_owned(),
             discord_presence_text: crate::discord_presence::DEFAULT_PRESENCE_TEXT.to_owned(),
         }
     }
@@ -633,7 +635,7 @@ mod tests {
         assert!(c.backup_remote_password.is_empty());
         assert!(c.backup_alert_email.is_empty());
         assert!(!c.discord_presence_enabled);
-        assert!(c.discord_app_id.is_empty());
+        assert_eq!(c.discord_app_id, "1585536383026466908");
         assert_eq!(
             c.discord_presence_text,
             "Hosting Project Eden TSTO server by Avariss"
@@ -714,9 +716,14 @@ mod tests {
         assert!(config.discord_presence_enabled);
         assert_eq!(config.discord_app_id, "123456789012345678");
         assert_eq!(config.discord_presence_text, "Můj TSTO server");
-        // Starý config bez Discord klíčů: výchozí vypnuto.
+        // Starý config bez Discord klíčů: výchozí vypnuto,
+        // ale app ID je oficiální aplikace projektu.
         let old: Config = toml::from_str("listen_port = 4242\n").unwrap();
         assert!(!old.discord_presence_enabled);
-        assert!(old.discord_app_id.is_empty());
+        assert_eq!(old.discord_app_id, "1585536383026466908");
+        // Explicitně prázdné ID zůstane prázdné (presence se
+        // nenastaví), vlastní ID se použije tak, jak je.
+        let empty: Config = toml::from_str("discord_app_id = \"\"\n").unwrap();
+        assert!(empty.discord_app_id.is_empty());
     }
 }
