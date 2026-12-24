@@ -38,6 +38,20 @@ https_port = 8443
 # EN: GSR_HTTPS_ENABLED / GSR_HTTPS_PORT / GSR_HTTPS_CERT_PATH / GSR_HTTPS_KEY_PATH.
 https_cert_path = "cert.pem"
 https_key_path = "key.pem"
+# Automatické pravidlo Windows Firewallu: true (výchozí) při
+# interaktivním spuštění na Windows zkontroluje a případně přidá
+# příchozí TCP pravidlo „Project Eden (<port>)“ pro listen_port
+# (a https_port při zapnutém HTTPS), bez práv správce s jedním
+# UAC dotazem. Odmítnutí start neblokuje. false = firewall si
+# spravuješ sám. Na Linuxu nemá vliv. Vypnout jde i proměnnou
+# GSR_WINDOWS_FIREWALL / GSR_NO_FIREWALL=1.
+# EN: Automatic Windows Firewall rule: true (default) checks on
+# EN: interactive Windows start and adds an inbound TCP rule
+# EN: "Project Eden (<port>)" for listen_port (and https_port
+# EN: when HTTPS is on), with one UAC prompt if not admin.
+# EN: Declining does not block startup. false = manage the
+# EN: firewall yourself. No effect on Linux.
+windows_firewall = true
 data_directory = "data"
 configs_directory = "configs"
 directions_directory = "directions"

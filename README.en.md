@@ -63,11 +63,22 @@ leaderboard and friends:
 ### Windows
 
 Double-click **`Project-Eden.exe`** (the launcher with the chocolate
-donut icon, sources in `launcher/`) or **`start-windows.bat`**. On
+donut icon, sources in `launcher/`; `project-eden-server.exe` itself
+has the donut icon too) or **`start-windows.bat`**. On
 first run it builds the server (requires the Rust toolchain from
 [rustup.rs](https://rustup.rs) and Visual Studio Build Tools), then
-starts it right away and opens the dashboard at
-http://localhost:4242/dashboard in your browser. You can build the
+starts it right away and, once it responds, opens the dashboard at
+http://localhost:4242/dashboard in your browser (the port is read
+from `config.toml`, so a custom `listen_port` works too).
+
+**The Windows Firewall rule is set up automatically:** on start the
+inbound TCP rule "Project Eden (4242)" is checked and added if
+missing – with one UAC prompt when not running as admin. Declining
+it does not block the server; just allow the port manually then.
+When the rule already exists, nothing is asked. Turn it off with
+`windows_firewall = false` in `config.toml` (or `GSR_NO_FIREWALL=1`).
+This also applies when running `project-eden-server.exe` directly;
+as a service it is skipped. You can build the
 launcher yourself with
 `cargo build --release --manifest-path launcher/Cargo.toml`
 (copy the result, `launcher/target/release/Project-Eden.exe`, to the

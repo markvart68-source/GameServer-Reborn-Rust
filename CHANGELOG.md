@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **Windows Firewall se nastaví sám**: při spuštění přes launcher
+  i přímo `project-eden-server.exe` se zkontroluje příchozí TCP
+  pravidlo „Project Eden (<port>)“ pro `listen_port` (a
+  `https_port` při zapnutém HTTPS) a když chybí, přidá se přes
+  `netsh`, bez práv správce s jedním UAC dotazem. Odmítnutí
+  start neblokuje, existující pravidlo = žádný dotaz. Vypnout
+  jde `windows_firewall = false` v configu nebo
+  `GSR_NO_FIREWALL=1`; jako služba se přeskočí.
+- **Donut ikona i v server exe**: `project-eden-server.exe` dřív
+  žádnou ikonu neměl (měla ji jen launcher `Project-Eden.exe`),
+  takže se ukazovala generická Windows ikona. Teď mají donut
+  ikonu i verzi oba exe.
+- **Dashboard se otevírá spolehlivě**: launcher dřív čekal fixní
+  2 s a otevíral přes `cmd /C start`, takže při pomalém startu
+  naskočila chybová stránka, případně se neotevřelo nic. Teď
+  čeká, až server odpoví na `/health` (max 30 s), otevírá přes
+  `rundll32` a port bere z `config.toml` místo natvrdo 4242.
+
 ## v0.1.0-alpha.10 — 2026-12-24
 
 - Oprava Windows balíčku: server se teď jmenuje

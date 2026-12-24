@@ -17,6 +17,12 @@ use project_eden::session::{CLEANUP_INTERVAL, SessionManager};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Skrytý příkaz launcheru/elevace pro nastavení Windows
+    // Firewallu; normální start ho nemá a pokračuje dál.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = project_eden::firewall::handle_cli_args(&args) {
+        std::process::exit(code);
+    }
     let config_path = std::env::args()
         .nth(1)
         .map(PathBuf::from)
@@ -25,6 +31,11 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("konfigurace {}", config_path.display()))?;
 
     project_eden::logging::init(config.verbose);
+
+    // Windows Firewall: při interaktivním spuštění zajisti
+    // příchozí pravidlo pro port serveru (případně jeden UAC
+    // dotaz). Selhání/odmítnutí start neblokuje.
+    project_eden::firewall::maybe_setup(&config);
 
     // HTTPS se ověří hned na začátku: chybný/chybějící
     // certifikát při zapnutém https_enabled znamená chybu

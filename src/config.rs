@@ -136,6 +136,14 @@ pub struct Config {
     /// a mimo zálohy dat; v config API se neukazuje obsah,
     /// jen cesta.
     pub https_key_path: PathBuf,
+    /// Automatické pravidlo Windows Firewallu: true (výchozí)
+    /// při interaktivním spuštění na Windows zkontroluje/přidá
+    /// příchozí TCP pravidlo „Project Eden (<port>)“ pro
+    /// listen_port (a https_port při zapnutém HTTPS), případně
+    /// s jedním UAC dotazem na práva správce. Odmítnutí start
+    /// neblokuje. false = firewall si spravuje provozovatel sám.
+    /// Na Linuxu nemá vliv.
+    pub windows_firewall: bool,
     pub data_directory: PathBuf,
     /// Adresář s herními JSON konfiguracemi (ClientConfig/GameplayConfig);
     /// v originálu pevně `configs/` relativně k pracovnímu adresáři.
@@ -294,6 +302,7 @@ impl Default for Config {
             https_port: 8443,
             https_cert_path: PathBuf::from("cert.pem"),
             https_key_path: PathBuf::from("key.pem"),
+            windows_firewall: true,
             data_directory: PathBuf::from("data"),
             configs_directory: PathBuf::from("configs"),
             directions_directory: PathBuf::from("directions"),
@@ -457,6 +466,9 @@ impl Config {
         }
         if let Ok(v) = std::env::var("GSR_HTTPS_KEY_PATH") {
             self.https_key_path = PathBuf::from(v);
+        }
+        if let Ok(v) = std::env::var("GSR_WINDOWS_FIREWALL") {
+            self.windows_firewall = parse_env("GSR_WINDOWS_FIREWALL", &v)?;
         }
         if let Ok(v) = std::env::var("GSR_DATA_DIRECTORY") {
             self.data_directory = PathBuf::from(v);

@@ -59,10 +59,21 @@ User dashboard pro hráče – účet a avatar, import/export města, žebříč
 ### Windows
 
 Dvojklik na **`Project-Eden.exe`** (spouštěč s ikonou čokoládového
-donutu, zdrojáky v `launcher/`) nebo na **`start-windows.bat`**. Při prvním
+donutu, zdrojáky v `launcher/`; donut ikonu má i samotný
+`project-eden-server.exe`) nebo na **`start-windows.bat`**. Při prvním
 spuštění server sestaví (vyžaduje Rust toolchain z
 [rustup.rs](https://rustup.rs) a Visual Studio Build Tools), pak ho rovnou
-spustí a otevře dashboard http://localhost:4242/dashboard v prohlížeči.
+spustí a jakmile odpovídá, otevře dashboard
+http://localhost:4242/dashboard v prohlížeči (port bere z
+`config.toml`, takže funguje i vlastní `listen_port`).
+
+**Windows Firewall se nastaví sám:** při spuštění se zkontroluje
+příchozí TCP pravidlo „Project Eden (4242)“ a když chybí, přidá se –
+bez práv správce vyskočí jeden UAC dotaz. Když ho odmítneš, server
+běží dál, jen port případně povol ručně. Když pravidlo existuje,
+na nic se to neptá. Vypnout jde volbou `windows_firewall = false`
+v `config.toml` (nebo `GSR_NO_FIREWALL=1`). Platí i při přímém
+spuštění `project-eden-server.exe`; jako služba se to přeskočí.
 Spouštěč sám sestavíš příkazem
 `cargo build --release --manifest-path launcher/Cargo.toml`
 (výsledek `launcher/target/release/Project-Eden.exe` zkopíruj do kořene projektu).
