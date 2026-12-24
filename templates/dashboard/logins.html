@@ -1,0 +1,48 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Přihlášení{% endblock %}
+{% block content %}
+<h1>Přihlášení hráčů</h1>
+<p>Poslední přihlášení do hry přes connect (kdy, kdo, IP,
+výsledek). Odmítnutá přihlášení (ban / mimo whitelist) jsou
+označená. Záznamy neobsahují tokeny ani hesla; drží se
+posledních 10 000.</p>
+<div class="dash-row">
+  <input id="mayhem-filter" type="search" placeholder="Filtr podle MayhemId">
+  <button onclick="loadLogins()">Zobrazit</button>
+  <span class="dash-msg" id="msg"></span>
+</div>
+<table class="dash-table">
+  <thead><tr><th>Kdy</th><th>Hráč</th><th>MayhemId</th><th>IP</th><th>Metoda</th><th>Výsledek</th></tr></thead>
+  <tbody id="login-rows"><tr><td colspan="6">Načítám…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script>
+async function loadLogins(){
+  const filter = document.getElementById('mayhem-filter').value.trim();
+  const url = '/dashboard/api/logins?limit=200' +
+    (filter ? '&mayhemId=' + encodeURIComponent(filter) : '');
+  const r = await api(url);
+  const tbody = document.getElementById('login-rows');
+  if (!r.ok) {
+    document.getElementById('msg').textContent = r.text;
+    tbody.innerHTML = '';
+    return;
+  }
+  document.getElementById('msg').textContent = '';
+  if (!r.data.data.length) {
+    tbody.innerHTML = '<tr><td colspan="6">Zatím žádná přihlášení.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = r.data.data.map(e =>
+    '<tr><td>' + esc(new Date(e.created_at * 1000).toLocaleString()) + '</td>' +
+    '<td>' + esc(e.userName ?? '') + '</td>' +
+    '<td>' + esc(e.mayhemId) + '</td>' +
+    '<td>' + esc(e.ip) + '</td>' +
+    '<td>' + esc(e.method) + '</td>' +
+    '<td>' + esc(e.result) + '</td></tr>'
+  ).join('');
+}
+loadLogins();
+</script>
+{% endblock %}

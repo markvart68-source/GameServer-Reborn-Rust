@@ -76,3 +76,10 @@ rate_limit_code_ip_per_10_minutes = 20
 status_page_enabled = true
 # Název serveru zobrazený na status stránce.
 server_name = "GameServer-Reborn"
+# Whitelist režim: false (výchozí) = do hry se přihlásí každý
+# hráč jako dosud. true = přes connect se přihlásí jen hráči,
+# které admin přidal na whitelist (dashboard Users, tlačítko
+# „Na whitelist“). Zabanovaní hráči (Users → Ban, s důvodem)
+# se nepřihlásí nikdy a jejich session se při banu ukončí.
+# Změna platí po restartu.
+whitelist_enabled = false

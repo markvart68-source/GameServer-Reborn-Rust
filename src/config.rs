@@ -152,6 +152,12 @@ pub struct Config {
     pub status_page_enabled: bool,
     /// Název serveru zobrazený na veřejné status stránce.
     pub server_name: String,
+    /// Whitelist režim: false (výchozí) = přihlásí se každý
+    /// hráč jako dosud; true = do hry se přes connect přihlásí
+    /// jen hráči, které admin přidal na whitelist (dashboard
+    /// Users). Zabanovaní hráči se nepřihlásí nikdy, bez ohledu
+    /// na whitelist. Změna platí po restartu.
+    pub whitelist_enabled: bool,
 }
 
 impl Default for Config {
@@ -200,6 +206,7 @@ impl Default for Config {
             rate_limit_code_ip_per_10_minutes: 20,
             status_page_enabled: true,
             server_name: "GameServer-Reborn".to_owned(),
+            whitelist_enabled: false,
         }
     }
 }
@@ -376,6 +383,9 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_SERVER_NAME") {
             self.server_name = v;
         }
+        if let Ok(v) = std::env::var("GSR_WHITELIST_ENABLED") {
+            self.whitelist_enabled = parse_env("GSR_WHITELIST_ENABLED", &v)?;
+        }
         Ok(())
     }
 }
@@ -409,6 +419,7 @@ mod tests {
         assert_eq!(c.rate_limit_code_ip_per_10_minutes, 20);
         assert!(c.status_page_enabled);
         assert_eq!(c.server_name, "GameServer-Reborn");
+        assert!(!c.whitelist_enabled);
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 

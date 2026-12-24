@@ -1,0 +1,90 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Hromadné akce{% endblock %}
+{% block content %}
+<h1>Hromadné akce</h1>
+<p>Akce pro všechny hráče, nebo pro vybrané (MayhemId oddělená
+čárkou, mezerou, nebo novým řádkem). Každá akce vyžaduje
+potvrzení, zapíše se do audit logu a výsledek ukáže, kolika
+hráčů se dotkla a u kterých selhala.</p>
+
+<h2>Donuty</h2>
+<div class="dash-row">
+  <select id="donut-action">
+    <option value="add">Přidat</option>
+    <option value="remove">Odebrat</option>
+    <option value="set">Nastavit</option>
+  </select>
+  <input id="donut-amount" type="number" min="0" step="1" placeholder="Počet donutů">
+  <select id="donut-scope" onchange="toggleIds('donut')">
+    <option value="all">Všem hráčům</option>
+    <option value="selected">Vybraným hráčům</option>
+  </select>
+  <button onclick="bulkDonuts()">Provést</button>
+</div>
+<div class="dash-row" id="donut-ids-row" style="display:none">
+  <textarea id="donut-ids" rows="3" cols="60" placeholder="MayhemId, MayhemId, …"></textarea>
+</div>
+
+<h2>Reset timerů</h2>
+<p>Reset denních friend timerů (stejný jako Reset timers
+u jednotlivého hráče v Savefiles).</p>
+<div class="dash-row">
+  <select id="timer-scope" onchange="toggleIds('timer')">
+    <option value="all">Všem hráčům</option>
+    <option value="selected">Vybraným hráčům</option>
+  </select>
+  <button onclick="bulkTimers()">Resetovat timery</button>
+</div>
+<div class="dash-row" id="timer-ids-row" style="display:none">
+  <textarea id="timer-ids" rows="3" cols="60" placeholder="MayhemId, MayhemId, …"></textarea>
+</div>
+
+<p class="dash-msg" id="msg"></p>
+<pre class="dash-pre" id="result"></pre>
+{% endblock %}
+{% block scripts %}
+<script>
+function toggleIds(prefix){
+  const scope = document.getElementById(prefix + '-scope').value;
+  document.getElementById(prefix + '-ids-row').style.display =
+    scope === 'selected' ? '' : 'none';
+}
+function parseIds(prefix){
+  return document.getElementById(prefix + '-ids').value
+    .split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+}
+function showResult(r){
+  const msg = document.getElementById('msg');
+  const pre = document.getElementById('result');
+  if (!r.ok || !r.data) { msg.textContent = 'Chyba: ' + r.text; pre.textContent = ''; return; }
+  msg.textContent = 'Hotovo: dotčeno ' + r.data.affected + ' z ' + r.data.targeted +
+    ' hráčů, selhalo ' + r.data.failed + '.';
+  pre.textContent = r.data.errors.length
+    ? r.data.errors.map(e => e.mayhemId + ': ' + e.error).join('\n') : '';
+}
+async function bulkDonuts(){
+  const action = document.getElementById('donut-action').value;
+  const amount = Number(document.getElementById('donut-amount').value);
+  const scope = document.getElementById('donut-scope').value;
+  const mayhemIds = parseIds('donut');
+  if (!Number.isInteger(amount) || amount < 0) { alert('Zadej platný počet donutů.'); return; }
+  if (scope === 'selected' && !mayhemIds.length) { alert('Zadej aspoň jedno MayhemId.'); return; }
+  const target = scope === 'all' ? 'VŠEM hráčům' : mayhemIds.length + ' vybraným hráčům';
+  const verb = {add:'Přidat', remove:'Odebrat', set:'Nastavit'}[action];
+  if (!confirm(verb + ' ' + amount + ' donutů ' + target + '?')) return;
+  const r = await api('/dashboard/api/bulk/donuts', {method:'POST',
+    body: JSON.stringify({action, amount, scope, mayhemIds, confirm: true})});
+  showResult(r);
+}
+async function bulkTimers(){
+  const scope = document.getElementById('timer-scope').value;
+  const mayhemIds = parseIds('timer');
+  if (scope === 'selected' && !mayhemIds.length) { alert('Zadej aspoň jedno MayhemId.'); return; }
+  const target = scope === 'all' ? 'VŠEM hráčům' : mayhemIds.length + ' vybraným hráčům';
+  if (!confirm('Resetovat timery ' + target + '?')) return;
+  const r = await api('/dashboard/api/bulk/reset-timers', {method:'POST',
+    body: JSON.stringify({scope, mayhemIds, confirm: true})});
+  showResult(r);
+}
+</script>
+{% endblock %}

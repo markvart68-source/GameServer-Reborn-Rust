@@ -116,6 +116,8 @@ async fn lobby_time(State(state): State<AppState>) -> Response {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_admin;
+#[cfg(test)]
 mod tests_auth;
 #[cfg(test)]
 mod tests_dashboard;

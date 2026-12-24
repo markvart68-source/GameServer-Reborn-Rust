@@ -12,10 +12,11 @@
 //! (`jwt_secret`), výchozí hodnota je veřejný klíč originálu.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{ConnectInfo, Extension, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -202,6 +203,87 @@ fn track_session(state: &AppState, headers: &HeaderMap, user: &UserRecord) {
     }
 }
 
+/// IP klienta pro přehled přihlášení: `x-forwarded-for` za
+/// proxy, jinak adresa spojení (stejně jako rate limiting).
+/// Neznámá IP (testy bez spojení) = prázdný řetězec.
+fn client_ip(headers: &HeaderMap, connect_info: Option<&ConnectInfo<SocketAddr>>) -> String {
+    let ip = crate::rate_limit::client_ip(headers, connect_info);
+    if ip == "direct" { String::new() } else { ip }
+}
+
+/// Zápis do přehledu přihlášení (best effort, bez tokenů/hesel).
+fn record_login(state: &AppState, ip: &str, user: &UserRecord, method: &str, result: &str) {
+    let Some(mayhem_id) = &user.mayhem_id else {
+        return;
+    };
+    if let Err(err) = state.db.insert_player_login(
+        mayhem_id,
+        user.user_id,
+        user.user_name.as_deref(),
+        ip,
+        method,
+        result,
+        now_secs(),
+    ) {
+        tracing::error!(%err, mayhem_id, "zápis přihlášení selhal");
+    }
+}
+
+/// Brána přihlášení do hry: zabanovaný hráč se nepřihlásí
+/// nikdy, při zapnutém whitelistu (`whitelist_enabled`) jen
+/// hráči na whitelistu. Při výchozím nastavení (whitelist
+/// vypnutý, nikdo zabanovaný) chování nemění. Odmítnutí
+/// ukončí případnou aktivní session a zapíše se do přehledu
+/// přihlášení; úspěch session zaregistruje a taky zapíše.
+/// Vrací `Some(403 odpověď)`, pokud je přihlášení odmítnuto.
+fn login_gate(
+    state: &AppState,
+    headers: &HeaderMap,
+    ip: &str,
+    user: &UserRecord,
+    method: &str,
+) -> Option<Response> {
+    let mayhem_id = user.mayhem_id.clone().unwrap_or_default();
+    let access = match state.db.player_access(&mayhem_id) {
+        Ok(access) => access,
+        Err(err) => {
+            tracing::error!(%err, mayhem_id, "dotaz na ban/whitelist selhal");
+            return Some(internal_error());
+        }
+    };
+    let denial = if access.banned {
+        let reason = access.ban_reason.as_deref().unwrap_or_default().trim();
+        let text = if reason.is_empty() {
+            "Account banned".to_owned()
+        } else {
+            format!("Account banned: {reason}")
+        };
+        Some(("banned", text))
+    } else if state.config.whitelist_enabled && !access.whitelisted {
+        Some((
+            "not_whitelisted",
+            "Account is not on the whitelist".to_owned(),
+        ))
+    } else {
+        None
+    };
+    match denial {
+        Some((result, text)) => {
+            if let Some(user_id) = user.user_id {
+                state.sessions.end_session(&user_id.to_string());
+            }
+            record_login(state, ip, user, method, result);
+            tracing::info!(mayhem_id, result, "přihlášení do hry odmítnuto");
+            Some(message(StatusCode::FORBIDDEN, &text))
+        }
+        None => {
+            track_session(state, headers, user);
+            record_login(state, ip, user, method, "ok");
+            None
+        }
+    }
+}
+
 fn auth_response(response_types: &[&str], user: &UserRecord) -> Response {
     let mut response = serde_json::Map::new();
     if response_types.contains(&"code") {
@@ -217,8 +299,10 @@ fn auth_response(response_types: &[&str], user: &UserRecord) -> Response {
 async fn auth(
     State(state): State<AppState>,
     headers: HeaderMap,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    let ip = client_ip(&headers, connect_info.as_ref().map(|ext| &ext.0));
     blocking(move || {
         let Some(response_type) = query.get("response_type") else {
             // Originál na chybějícím response_type spadl (500).
@@ -239,10 +323,10 @@ async fn auth(
                     .collect::<String>()
             );
             return match create_account(&state, Some(email.clone()), Some(user_name), None) {
-                Ok(user) => {
-                    track_session(&state, &headers, &user);
-                    auth_response(&response_types, &user)
-                }
+                Ok(user) => match login_gate(&state, &headers, &ip, &user, "connect_auth") {
+                    Some(denied) => denied,
+                    None => auth_response(&response_types, &user),
+                },
                 Err(response) => response,
             };
         }
@@ -275,7 +359,11 @@ async fn auth(
                                 user_id = existing.user_id,
                                 "zařízení poznáno, vracím existující účet"
                             );
-                            track_session(&state, &headers, &existing);
+                            if let Some(denied) =
+                                login_gate(&state, &headers, &ip, &existing, "connect_auth")
+                            {
+                                return denied;
+                            }
                             return auth_response(&response_types, &existing);
                         }
                         Ok(None) => {}
@@ -288,8 +376,10 @@ async fn auth(
                 match create_account(&state, None, None, advertising_id) {
                     Ok(user) => {
                         tracing::info!(user_id = user.user_id, "nový anonymní účet vytvořen");
-                        track_session(&state, &headers, &user);
-                        auth_response(&response_types, &user)
+                        match login_gate(&state, &headers, &ip, &user, "connect_auth") {
+                            Some(denied) => denied,
+                            None => auth_response(&response_types, &user),
+                        }
                     }
                     Err(response) => response,
                 }
@@ -332,7 +422,9 @@ async fn auth(
                 {
                     tracing::warn!(%err, "aktualizace AdvertisingId selhala");
                 }
-                track_session(&state, &headers, &user);
+                if let Some(denied) = login_gate(&state, &headers, &ip, &user, "connect_auth") {
+                    return denied;
+                }
                 auth_response(&response_types, &user)
             }
             _ => message(StatusCode::BAD_REQUEST, "Unknown authenticator_login_type"),
@@ -406,16 +498,18 @@ fn token_response(state: &AppState, user: &UserRecord) -> Response {
 async fn token(
     State(state): State<AppState>,
     headers: HeaderMap,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    let ip = client_ip(&headers, connect_info.as_ref().map(|ext| &ext.0));
     blocking(move || match query.get("grant_type").map(String::as_str) {
         Some("authorization_code") | Some("add_authenticator") => {
             let code = query.get("code").cloned().unwrap_or_default();
             match state.db.user_by_access_code(&code) {
-                Ok(Some(user)) => {
-                    track_session(&state, &headers, &user);
-                    token_response(&state, &user)
-                }
+                Ok(Some(user)) => match login_gate(&state, &headers, &ip, &user, "connect_token") {
+                    Some(denied) => denied,
+                    None => token_response(&state, &user),
+                },
                 Ok(None) => message(
                     StatusCode::BAD_REQUEST,
                     "No user could be found with that UserAccessCode",
@@ -427,10 +521,10 @@ async fn token(
             }
         }
         Some("remove_authenticator") => match create_account(&state, None, None, None) {
-            Ok(user) => {
-                track_session(&state, &headers, &user);
-                token_response(&state, &user)
-            }
+            Ok(user) => match login_gate(&state, &headers, &ip, &user, "connect_token") {
+                Some(denied) => denied,
+                None => token_response(&state, &user),
+            },
             Err(response) => response,
         },
         // Originál na neznámý grant_type vůbec neodpověděl.
@@ -443,8 +537,10 @@ async fn token(
 async fn tokeninfo(
     State(state): State<AppState>,
     headers: HeaderMap,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    let ip = client_ip(&headers, connect_info.as_ref().map(|ext| &ext.0));
     blocking(move || {
         let access_token = headers
             .get("access_token")
@@ -465,6 +561,44 @@ async fn tokeninfo(
                 return internal_error();
             }
         };
+        // Ban/whitelist platí i tady (součást přihlášení klienta);
+        // úspěšné tokeninfo se do přehledu nezapisuje, aby ho
+        // opakované dotazy klienta nezaplavily – zapisuje se
+        // jen odmítnutí.
+        if let Some(mayhem_id) = &user.mayhem_id {
+            match state.db.player_access(mayhem_id) {
+                Ok(access) if access.banned => {
+                    if let Some(uid) = user.user_id {
+                        state.sessions.end_session(&uid.to_string());
+                    }
+                    record_login(&state, &ip, &user, "connect_tokeninfo", "banned");
+                    let reason = access.ban_reason.as_deref().unwrap_or_default().trim();
+                    let text = if reason.is_empty() {
+                        "Account banned".to_owned()
+                    } else {
+                        format!("Account banned: {reason}")
+                    };
+                    return message(StatusCode::FORBIDDEN, &text);
+                }
+                Ok(access)
+                    if state.config.whitelist_enabled && !access.whitelisted =>
+                {
+                    if let Some(uid) = user.user_id {
+                        state.sessions.end_session(&uid.to_string());
+                    }
+                    record_login(&state, &ip, &user, "connect_tokeninfo", "not_whitelisted");
+                    return message(
+                        StatusCode::FORBIDDEN,
+                        "Account is not on the whitelist",
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::error!(%err, mayhem_id, "dotaz na ban/whitelist selhal");
+                    return internal_error();
+                }
+            }
+        }
         let user_id = user.user_id.unwrap_or_default();
         let mut response = json!({
             "client_id": "long_live_token",

@@ -2,6 +2,7 @@
 {% block title %}Users{% endblock %}
 {% block content %}
 <h1>Users</h1>
+<p id="whitelist-note"></p>
 <div class="dash-row">
   <input id="query" type="search" placeholder="Search name, email, MayhemId, UserId">
   <button onclick="loadUsers(1)">Search</button>
@@ -11,7 +12,7 @@
   <span class="dash-msg" id="msg"></span>
 </div>
 <table class="dash-table"><thead><tr>
-<th>UserName</th><th>UserEmail</th><th>MayhemId</th><th>UserId</th><th>LastPlayedTime</th><th></th>
+<th>UserName</th><th>UserEmail</th><th>MayhemId</th><th>UserId</th><th>LastPlayedTime</th><th>Stav</th><th></th>
 </tr></thead><tbody id="users-body"></tbody></table>
 {% endblock %}
 {% block scripts %}
@@ -24,11 +25,19 @@ async function loadUsers(p){
   const body = document.getElementById('users-body');
   if (!r.ok) { document.getElementById('msg').textContent = r.text; return; }
   document.getElementById('page-label').textContent = 'Page ' + page;
+  document.getElementById('whitelist-note').textContent = r.data.whitelistEnabled
+    ? 'Whitelist režim je ZAPNUTÝ (whitelist_enabled): do hry se přihlásí jen hráči na whitelistu.'
+    : 'Whitelist režim je vypnutý (whitelist_enabled = false); příznak whitelistu jde nastavit předem.';
   body.innerHTML = r.data.data.map(u => `<tr>
     <td>${esc(u.UserName)}</td><td>${esc(u.UserEmail)}</td><td>${esc(u.MayhemId)}</td>
     <td>${esc(u.UserId)}</td><td>${esc(u.LastPlayedTime ?? '')}</td>
+    <td>${u.Banned ? 'ZABANOVÁN: ' + esc(u.BanReason ?? '') : ''}${u.Whitelisted ? ' whitelist' : ''}</td>
     <td>
       <button onclick="editUser('${esc(u.MayhemId)}')">Edit</button>
+      ${u.Banned
+        ? `<button onclick="unbanUser('${esc(u.MayhemId)}')">Odbanovat</button>`
+        : `<button onclick="banUser('${esc(u.MayhemId)}')">Ban</button>`}
+      <button onclick="toggleWhitelist('${esc(u.MayhemId)}', ${u.Whitelisted ? 'false' : 'true'})">${u.Whitelisted ? 'Odebrat z whitelistu' : 'Na whitelist'}</button>
       <button onclick="deleteUser('${esc(u.MayhemId)}')">Delete</button>
     </td></tr>`).join('');
 }
@@ -47,6 +56,29 @@ async function deleteUser(mayhemId){
   const r = await api('/dashboard/api/users/delete', {method:'POST',
     body: JSON.stringify({mayhemId})});
   document.getElementById('msg').textContent = r.text;
+  loadUsers(page);
+}
+async function banUser(mayhemId){
+  const reason = prompt('Důvod banu (zobrazí se hráči při přihlášení)');
+  if (!reason) return;
+  if (!confirm('Zabanovat hráče ' + mayhemId + '? Jeho session se ukončí a do hry se nepřihlásí.')) return;
+  const r = await api('/dashboard/api/users/ban', {method:'POST',
+    body: JSON.stringify({mayhemId, banned: true, reason})});
+  document.getElementById('msg').textContent = r.ok ? 'Hráč zabanován' : r.text;
+  loadUsers(page);
+}
+async function unbanUser(mayhemId){
+  if (!confirm('Odbanovat hráče ' + mayhemId + '?')) return;
+  const r = await api('/dashboard/api/users/ban', {method:'POST',
+    body: JSON.stringify({mayhemId, banned: false})});
+  document.getElementById('msg').textContent = r.ok ? 'Ban zrušen' : r.text;
+  loadUsers(page);
+}
+async function toggleWhitelist(mayhemId, whitelisted){
+  const r = await api('/dashboard/api/users/whitelist', {method:'POST',
+    body: JSON.stringify({mayhemId, whitelisted})});
+  document.getElementById('msg').textContent = r.ok
+    ? (whitelisted ? 'Přidán na whitelist' : 'Odebrán z whitelistu') : r.text;
   loadUsers(page);
 }
 loadUsers(1);

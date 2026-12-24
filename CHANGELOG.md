@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Hromadné admin akce (dashboard **Hromadné akce**
+  `/dashboard/bulk`, API `/dashboard/api/bulk/donuts`
+  a `/dashboard/api/bulk/reset-timers`, jen admin, audit log):
+  přidat/odebrat/nastavit donuty všem hráčům, nebo vybraným
+  (seznam MayhemId), a reset denních friend timerů všem/
+  vybraným. Donuty jdou přes `currency_store` (`donuts.txt`
+  je zdroj pravdy). Akce vyžaduje potvrzení (`confirm: true`),
+  validuje vstupy a výsledek hlásí, kolika hráčů se dotkla
+  a u kterých selhala (částečné chyby ostatní nezastaví).
+- Ban a whitelist hráčů (tabulka `PlayerAccess` v `users.db`,
+  dashboard Users): ban s povinným důvodem ukončí session
+  hráče a connect login (`/connect/auth`, `/connect/token`
+  i `tokeninfo`) mu vrací 403 s důvodem, dokud admin ban
+  nezruší. Whitelist režim `whitelist_enabled` v configu
+  (výchozí `false` = přihlášení beze změny; `true` = do hry
+  se přihlásí jen hráči na whitelistu, příznak jde nastavit
+  předem). Nový anonymní účet při zapnutém whitelistu vznikne,
+  ale nepřihlásí se, dokud ho admin na whitelist nepřidá.
+- Přehled přihlášení hráčů (tabulka `PlayerLogins`, dashboard
+  **Přihlášení** `/dashboard/logins`, API
+  `GET /dashboard/api/logins?limit=200&mayhemId=...`, jen
+  admin): kdy, kdo (MayhemId/UserId/jméno), IP pokud je známá
+  (`x-forwarded-for`, jinak adresa spojení), metoda
+  (connect auth/token) a výsledek (`ok` / `banned` /
+  `not_whitelisted`), s filtrem podle hráče. Bez tokenů
+  a hesel; drží se posledních 10 000 záznamů.
+
 - Veřejná status stránka `/status` (JSON na `/status.json` nebo
   `/status?format=json`): název serveru (`server_name`
   v configu), online/offline stav, počet připojených hráčů,

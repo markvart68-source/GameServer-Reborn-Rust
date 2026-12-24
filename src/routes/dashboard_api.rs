@@ -253,19 +253,35 @@ async fn users_get(State(state): State<AppState>, headers: HeaderMap, body: Byte
     let (page, page_size, query) = paging(&json_body(&body));
     blocking(move || match state.db.list_users(page, page_size, &query) {
         Ok(rows) => {
+            // Ban/whitelist stav (hráči bez záznamu = výchozí).
+            let access: std::collections::HashMap<String, crate::db::PlayerAccess> = state
+                .db
+                .all_player_access()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| (a.mayhem_id.clone(), a))
+                .collect();
             let data: Vec<Value> = rows
                 .iter()
                 .map(|u| {
+                    let a = u.mayhem_id.as_deref().and_then(|id| access.get(id));
                     json!({
                         "UserName": u.user_name,
                         "UserEmail": u.user_email,
                         "MayhemId": u.mayhem_id,
                         "UserId": u.user_id,
                         "LastPlayedTime": u.last_played_time,
+                        "Banned": a.is_some_and(|a| a.banned),
+                        "BanReason": a.and_then(|a| a.ban_reason.clone()),
+                        "Whitelisted": a.is_some_and(|a| a.whitelisted),
                     })
                 })
                 .collect();
-            axum::Json(json!({"data": data})).into_response()
+            axum::Json(json!({
+                "data": data,
+                "whitelistEnabled": state.config.whitelist_enabled,
+            }))
+            .into_response()
         }
         Err(err) => {
             tracing::error!(%err, "dashboard users/get selhal");
@@ -361,6 +377,411 @@ async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: B
         );
         (StatusCode::OK, "Deleted user").into_response()
     })
+    .await
+}
+
+// --- Ban / whitelist, hromadné akce, přehled přihlášení ---
+
+fn bool_field(body: &Value, name: &str) -> Option<bool> {
+    body.get(name).and_then(Value::as_bool)
+}
+
+fn access_json(access: &crate::db::PlayerAccess) -> Value {
+    json!({
+        "mayhemId": access.mayhem_id,
+        "banned": access.banned,
+        "banReason": access.ban_reason,
+        "bannedAt": access.banned_at,
+        "bannedBy": access.banned_by,
+        "whitelisted": access.whitelisted,
+    })
+}
+
+/// POST /dashboard/api/users/ban {mayhemId, banned, reason}
+/// Ban vyžaduje důvod (max 500 znaků), ukončí aktivní session
+/// hráče a connect login mu pak vrací 403 s důvodem.
+async fn users_ban(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let actor = admin_actor(&state, &headers);
+    let body = json_body(&body);
+    let Some(mayhem_id) = str_field(&body, "mayhemId").filter(|id| safe_mayhem_id(id)) else {
+        return (StatusCode::BAD_REQUEST, "Invalid mayhemId").into_response();
+    };
+    let Some(banned) = bool_field(&body, "banned") else {
+        return (StatusCode::BAD_REQUEST, "Missing banned").into_response();
+    };
+    let reason = str_field(&body, "reason").unwrap_or_default();
+    if banned && (reason.trim().is_empty() || reason.chars().count() > 500) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Ban reason is required (max 500 chars)",
+        )
+            .into_response();
+    }
+    blocking(move || {
+        let user = match state.db.user_by_mayhem_id(&mayhem_id) {
+            Ok(Some(user)) => user,
+            Ok(None) => {
+                return (StatusCode::NOT_FOUND, "No user found with that mayhemId").into_response();
+            }
+            Err(err) => {
+                tracing::error!(%err, "dashboard users/ban selhal");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+            }
+        };
+        match state
+            .db
+            .set_player_banned(&mayhem_id, banned, reason.trim(), &actor, now_secs())
+        {
+            Ok(access) => {
+                let mut session_ended = false;
+                if banned && let Some(user_id) = user.user_id {
+                    session_ended = state.sessions.end_session(&user_id.to_string());
+                }
+                if banned {
+                    audit(
+                        &state,
+                        &actor,
+                        "user_ban",
+                        &format!("mayhemId={mayhem_id} reason={}", reason.trim()),
+                    );
+                } else {
+                    audit(
+                        &state,
+                        &actor,
+                        "user_unban",
+                        &format!("mayhemId={mayhem_id}"),
+                    );
+                }
+                let mut out = access_json(&access);
+                out["success"] = json!(true);
+                out["sessionEnded"] = json!(session_ended);
+                axum::Json(out).into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "dashboard users/ban selhal");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/users/whitelist {mayhemId, whitelisted}
+/// Platí, jen když je v configu `whitelist_enabled = true`;
+/// příznak jde nastavit i předem při vypnutém režimu.
+async fn users_whitelist(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let actor = admin_actor(&state, &headers);
+    let body = json_body(&body);
+    let Some(mayhem_id) = str_field(&body, "mayhemId").filter(|id| safe_mayhem_id(id)) else {
+        return (StatusCode::BAD_REQUEST, "Invalid mayhemId").into_response();
+    };
+    let Some(whitelisted) = bool_field(&body, "whitelisted") else {
+        return (StatusCode::BAD_REQUEST, "Missing whitelisted").into_response();
+    };
+    blocking(move || {
+        match state.db.user_by_mayhem_id(&mayhem_id) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return (StatusCode::NOT_FOUND, "No user found with that mayhemId").into_response();
+            }
+            Err(err) => {
+                tracing::error!(%err, "dashboard users/whitelist selhal");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+            }
+        }
+        match state
+            .db
+            .set_player_whitelisted(&mayhem_id, whitelisted, now_secs())
+        {
+            Ok(access) => {
+                audit(
+                    &state,
+                    &actor,
+                    if whitelisted {
+                        "user_whitelist_add"
+                    } else {
+                        "user_whitelist_remove"
+                    },
+                    &format!("mayhemId={mayhem_id}"),
+                );
+                let mut out = access_json(&access);
+                out["success"] = json!(true);
+                out["whitelistEnabled"] = json!(state.config.whitelist_enabled);
+                axum::Json(out).into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "dashboard users/whitelist selhal");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+/// Cíl hromadné akce: všichni hráči, nebo vybraný seznam
+/// MayhemId. Validace: `confirm` musí být true (potvrzení
+/// v UI i pro API klienty), seznam nesmí být prázdný, max
+/// 1000 položek, každá bezpečné MayhemId, duplicity se
+/// odstraní. Vrací (scope, mayhem_ids) nebo chybovou odpověď.
+fn bulk_targets(state: &AppState, body: &Value) -> Result<(String, Vec<String>), Response> {
+    if bool_field(body, "confirm") != Some(true) {
+        return Err((StatusCode::BAD_REQUEST, "Bulk action requires confirm=true").into_response());
+    }
+    match str_field(body, "scope").as_deref() {
+        Some("all") => match state.db.all_mayhem_ids() {
+            Ok(ids) => Ok(("all".to_owned(), ids)),
+            Err(err) => {
+                tracing::error!(%err, "hromadná akce: výpis hráčů selhal");
+                Err((StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response())
+            }
+        },
+        Some("selected") => {
+            let Some(list) = body.get("mayhemIds").and_then(Value::as_array) else {
+                return Err((StatusCode::BAD_REQUEST, "Missing mayhemIds").into_response());
+            };
+            if list.is_empty() || list.len() > 1000 {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "mayhemIds must contain 1..1000 ids",
+                )
+                    .into_response());
+            }
+            let mut ids: Vec<String> = Vec::new();
+            for item in list {
+                let Some(id) = item.as_str().filter(|id| safe_mayhem_id(id)) else {
+                    return Err(
+                        (StatusCode::BAD_REQUEST, "Invalid mayhemId in list").into_response()
+                    );
+                };
+                if !ids.iter().any(|existing| existing == id) {
+                    ids.push(id.to_owned());
+                }
+            }
+            Ok(("selected".to_owned(), ids))
+        }
+        _ => Err((StatusCode::BAD_REQUEST, "Invalid scope (all|selected)").into_response()),
+    }
+}
+
+fn bulk_result(
+    action: &str,
+    scope: &str,
+    targeted: usize,
+    affected: usize,
+    errors: Vec<Value>,
+) -> Response {
+    axum::Json(json!({
+        "success": true,
+        "action": action,
+        "scope": scope,
+        "targeted": targeted,
+        "affected": affected,
+        "failed": errors.len(),
+        "errors": errors,
+    }))
+    .into_response()
+}
+
+/// POST /dashboard/api/bulk/donuts
+/// {action: add|remove|set, amount, scope: all|selected,
+///  mayhemIds?: [...], confirm: true}
+/// Donuty jdou přes currency_store (donuts.txt je zdroj
+/// pravdy, .currency se synchronizuje). Částečné chyby
+/// (neexistující hráč, přetečení, IO) se hlásí v `errors`,
+/// ostatní hráči se zpracují. Odebrání pod nulu se ořízne
+/// na 0. Amount: add/remove 1..=1e9, set 0..=1e9.
+async fn bulk_donuts(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let actor = admin_actor(&state, &headers);
+    let body = json_body(&body);
+    let Some(action) =
+        str_field(&body, "action").filter(|a| matches!(a.as_str(), "add" | "remove" | "set"))
+    else {
+        return (StatusCode::BAD_REQUEST, "Invalid action (add|remove|set)").into_response();
+    };
+    let Some(amount) = i64_field(&body, "amount") else {
+        return (StatusCode::BAD_REQUEST, "Missing amount").into_response();
+    };
+    let amount_ok = if action == "set" {
+        (0..=1_000_000_000).contains(&amount)
+    } else {
+        (1..=1_000_000_000).contains(&amount)
+    };
+    if !amount_ok {
+        return (StatusCode::BAD_REQUEST, "Amount out of range").into_response();
+    }
+    blocking(move || {
+        let (scope, ids) = match bulk_targets(&state, &body) {
+            Ok(targets) => targets,
+            Err(response) => return response,
+        };
+        let targeted = ids.len();
+        let mut affected = 0usize;
+        let mut errors: Vec<Value> = Vec::new();
+        for mayhem_id in &ids {
+            let result = (|| -> Result<(), String> {
+                let user = state
+                    .db
+                    .user_by_mayhem_id(mayhem_id)
+                    .map_err(|err| err.to_string())?
+                    .ok_or_else(|| "player not found".to_owned())?;
+                let path = currency_path(&state, &user)
+                    .ok_or_else(|| "player has no mayhemId".to_owned())?;
+                let mut donuts = crate::currency_store::load(
+                    mayhem_id,
+                    &path,
+                    state.config.starting_donuts,
+                )
+                .map_err(|err| err.to_string())?;
+                let balance = i64::from(donuts.balance);
+                let new_balance = match action.as_str() {
+                    "add" => balance
+                        .checked_add(amount)
+                        .filter(|v| *v <= i64::from(i32::MAX))
+                        .ok_or_else(|| "balance would overflow".to_owned())?,
+                    "remove" => (balance - amount).max(0),
+                    _ => amount,
+                };
+                donuts.balance = new_balance as i32;
+                if action == "add" {
+                    donuts.total_awarded = i64::from(donuts.total_awarded)
+                        .saturating_add(amount)
+                        .min(i64::from(i32::MAX)) as i32;
+                } else if action == "set" {
+                    donuts.total_awarded = new_balance as i32;
+                }
+                donuts.updated_at = now_ms();
+                crate::currency_store::save(mayhem_id, &path, &donuts)
+                    .map_err(|err| err.to_string())
+            })();
+            match result {
+                Ok(()) => affected += 1,
+                Err(error) => errors.push(json!({"mayhemId": mayhem_id, "error": error})),
+            }
+        }
+        audit(
+            &state,
+            &actor,
+            "bulk_donuts",
+            &format!(
+                "action={action} amount={amount} scope={scope} targeted={targeted} affected={affected} failed={}",
+                errors.len()
+            ),
+        );
+        bulk_result(&format!("donuts_{action}"), &scope, targeted, affected, errors)
+    })
+    .await
+}
+
+/// POST /dashboard/api/bulk/reset-timers
+/// {scope: all|selected, mayhemIds?: [...], confirm: true}
+/// Reset denních friend timerů všem/vybraným (stejná logika
+/// jako jednotlivý reset, jen poškozený land se nepřepisuje,
+/// ale nahlásí jako chyba daného hráče).
+async fn bulk_reset_timers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let actor = admin_actor(&state, &headers);
+    let body = json_body(&body);
+    blocking(move || {
+        let (scope, ids) = match bulk_targets(&state, &body) {
+            Ok(targets) => targets,
+            Err(response) => return response,
+        };
+        let targeted = ids.len();
+        let mut affected = 0usize;
+        let mut errors: Vec<Value> = Vec::new();
+        for mayhem_id in &ids {
+            let result = (|| -> Result<(), String> {
+                let user = state
+                    .db
+                    .user_by_mayhem_id(mayhem_id)
+                    .map_err(|err| err.to_string())?
+                    .ok_or_else(|| "player not found".to_owned())?;
+                let path = user
+                    .land_save_path
+                    .as_deref()
+                    .filter(|p| !p.is_empty())
+                    .ok_or_else(|| "player has no saved land".to_owned())?;
+                super::admin::reset_timers_file(path, mayhem_id, false)
+            })();
+            match result {
+                Ok(()) => affected += 1,
+                Err(error) => errors.push(json!({"mayhemId": mayhem_id, "error": error})),
+            }
+        }
+        audit(
+            &state,
+            &actor,
+            "bulk_reset_timers",
+            &format!(
+                "scope={scope} targeted={targeted} affected={affected} failed={}",
+                errors.len()
+            ),
+        );
+        bulk_result("reset_timers", &scope, targeted, affected, errors)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct LoginsQuery {
+    limit: Option<i64>,
+    #[serde(rename = "mayhemId")]
+    mayhem_id: Option<String>,
+}
+
+/// GET /dashboard/api/logins?limit=200&mayhemId=...
+/// Přehled přihlášení hráčů do hry (kdy, kdo, IP, výsledek),
+/// nejnovější první, volitelný filtr podle hráče. Bez tokenů.
+async fn logins_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<LoginsQuery>,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let limit = query.limit.unwrap_or(200);
+    let mayhem_id = query.mayhem_id.filter(|id| !id.is_empty());
+    blocking(
+        move || match state.db.list_player_logins(limit, mayhem_id.as_deref()) {
+            Ok(entries) => axum::Json(json!({
+                "data": entries.iter().map(|e| json!({
+                    "id": e.id,
+                    "mayhemId": e.mayhem_id,
+                    "userId": e.user_id,
+                    "userName": e.user_name,
+                    "ip": e.ip,
+                    "method": e.method,
+                    "result": e.result,
+                    "created_at": e.created_at,
+                })).collect::<Vec<_>>(),
+            }))
+            .into_response(),
+            Err(err) => {
+                tracing::error!(%err, "čtení přehledu přihlášení selhalo");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        },
+    )
     .await
 }
 
@@ -1467,6 +1888,11 @@ pub fn router() -> Router<AppState> {
         .route("/users/get", post(users_get))
         .route("/users/update", post(users_update))
         .route("/users/delete", post(users_delete))
+        .route("/users/ban", post(users_ban))
+        .route("/users/whitelist", post(users_whitelist))
+        .route("/bulk/donuts", post(bulk_donuts))
+        .route("/bulk/reset-timers", post(bulk_reset_timers))
+        .route("/logins", get(logins_list))
         .route("/savefiles/setDonuts", post(savefiles_set_donuts))
         .route("/savefiles/get", post(savefiles_get))
         .route("/savefiles/upload", post(savefiles_upload))

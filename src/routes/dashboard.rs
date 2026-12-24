@@ -206,6 +206,14 @@ struct SecurityPage;
 #[template(path = "dashboard/audit.html")]
 struct AuditPage;
 
+#[derive(Template)]
+#[template(path = "dashboard/bulk.html")]
+struct BulkPage;
+
+#[derive(Template)]
+#[template(path = "dashboard/logins.html")]
+struct LoginsPage;
+
 /// Stránka jen pro admina; bez admin účtu setup (první spuštění),
 /// bez přihlášení login.
 fn admin_page<T: Template>(state: &AppState, headers: &HeaderMap, page: T) -> Response {
@@ -243,6 +251,8 @@ page_handler!(config_page, ConfigPage);
 page_handler!(logs, LogsPage);
 page_handler!(security_page, SecurityPage);
 page_handler!(audit_page, AuditPage);
+page_handler!(bulk_page, BulkPage);
+page_handler!(logins_page, LoginsPage);
 
 // --- Průvodce prvním spuštěním (checklist na General) ---
 
@@ -1177,6 +1187,8 @@ pub fn router() -> Router<AppState> {
         .route("/logs", get(logs))
         .route("/security", get(security_page))
         .route("/audit", get(audit_page))
+        .route("/bulk", get(bulk_page))
+        .route("/logins", get(logins_page))
         .route("/setup", post(setup))
         .route("/login", post(login))
         .route("/login/totp", post(login_totp))

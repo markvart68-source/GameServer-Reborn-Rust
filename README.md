@@ -294,8 +294,9 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   změny konfigurace, start/stop/restart serveru, zálohy
   (vytvoření/smazání/obnova), kontrola a instalace
   aktualizace, uživatelské akce (úprava, mazání, donuty,
-  reset timerů, upload/export/mazání savefile), vyčištění
-  logů a změny eventu. Drží se posledních 10 000 záznamů.
+  reset timerů, upload/export/mazání savefile), hromadné
+  akce (donuty, reset timerů), ban/odbanování a whitelist
+  hráčů, vyčištění logů a změny eventu. Drží se posledních 10 000 záznamů.
   Zobrazení: sekce **Audit log** v dashboardu
   (`/dashboard/audit`), API `GET /dashboard/api/audit?limit=200`
   (jen pro admina).
@@ -320,6 +321,59 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   režim a kanál. U nesplněných položek je stručný návod
   a odkaz na příslušnou sekci dashboardu; když je vše
   splněné, checklist se schová a zůstane jen potvrzení.
+
+### Hromadné akce, ban/whitelist a přehled přihlášení
+
+- **Hromadné akce** v sekci **Hromadné akce** admin dashboardu
+  (`/dashboard/bulk`), API `POST /dashboard/api/bulk/donuts`
+  a `POST /dashboard/api/bulk/reset-timers` (jen admin,
+  zapisuje se do audit logu):
+  - donuty: `action` = `add` / `remove` / `set`, `amount`
+    (add/remove 1–1 000 000 000, set 0–1 000 000 000),
+    `scope` = `all` (všem hráčům), nebo `selected`
+    s `mayhemIds` (1–1000 ID). Zapisuje se přes
+    `currency_store`, takže `donuts.txt` zůstává zdroj pravdy
+    a `.currency` se synchronizuje. Odebrání pod nulu se
+    ořízne na 0.
+  - reset timerů: stejný denní friend-timer reset jako
+    jednotlivé tlačítko v Savefiles, pro všechny/vybrané.
+    Poškozený land se při hromadné akci nepřepisuje, nahlásí
+    se jako chyba daného hráče.
+  - Každá akce vyžaduje potvrzení (v UI dialog, v API
+    `confirm: true`) a odpověď hlásí `targeted` / `affected`
+    / `failed` plus seznam chyb per hráč – částečná chyba
+    (třeba neexistující MayhemId) ostatní hráče nezastaví.
+- **Ban hráčů** v sekci Users (tlačítko Ban, povinný důvod,
+  max 500 znaků; API `POST /dashboard/api/users/ban`
+  `{mayhemId, banned, reason}`): ban okamžitě ukončí aktivní
+  session hráče a přihlášení do hry přes connect
+  (`/connect/auth`, `/connect/token` i `/connect/tokeninfo`)
+  vrací 403 `Account banned: <důvod>`, dokud admin ban
+  nezruší (Odbanovat). Stav je v tabulce `PlayerAccess`
+  v `users.db`, akce se loguje do audit logu.
+- **Whitelist režim**: `whitelist_enabled = false` je výchozí
+  a přihlášení funguje jako dosud. Po nastavení na `true`
+  (platí po restartu) se do hry přihlásí jen hráči, které
+  admin přidal na whitelist (Users → „Na whitelist“, API
+  `POST /dashboard/api/users/whitelist`
+  `{mayhemId, whitelisted}`); ostatním connect vrací 403
+  `Account is not on the whitelist`. Příznak jde nastavit
+  i předem při vypnutém režimu – doporučený postup je nejdřív
+  přidat hráče a pak režim zapnout. Nový anonymní účet při
+  zapnutém whitelistu vznikne, ale nepřihlásí se, dokud ho
+  admin na whitelist nepřidá (najde ho v Users). Ban má
+  přednost i před whitelistem.
+- **Přehled přihlášení** v sekci **Přihlášení**
+  (`/dashboard/logins`), API `GET /dashboard/api/logins`
+  (`?limit=200`, volitelně `&mayhemId=...` filtr na hráče;
+  jen admin): každé přihlášení do hry přes connect auth/token
+  – kdy, kdo (MayhemId, UserId, jméno), IP pokud je známá
+  (`x-forwarded-for` za proxy, jinak adresa spojení), metoda
+  a výsledek (`ok` / `banned` / `not_whitelisted`; odmítnutí
+  na `tokeninfo` se zapisuje taky, úspěšné `tokeninfo` ne,
+  aby přehled nezaplavily opakované dotazy klienta). Bez
+  tokenů a hesel, drží se posledních 10 000 záznamů
+  (tabulka `PlayerLogins`).
 
 ## Provoz (Fáze 5)
 

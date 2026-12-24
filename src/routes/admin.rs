@@ -34,6 +34,47 @@ fn land_save_path(state: &AppState, mayhem_id: &str) -> Result<Option<String>, R
     }
 }
 
+/// Reset denních friend timerů v land souboru hráče (sdílené
+/// jednotlivou admin routou a hromadnou akcí v dashboardu).
+/// `replace_corrupt`: poškozený land se nahradí minimálním jako
+/// v originálu (jednotlivá routa); hromadná akce ho radši
+/// nahlásí jako chybu a soubor nepřepíše.
+pub fn reset_timers_file(
+    save_path: &str,
+    mayhem_id: &str,
+    replace_corrupt: bool,
+) -> Result<(), String> {
+    let bytes = std::fs::read(save_path).map_err(|err| format!("nelze přečíst land: {err}"))?;
+    let mut land = match data::LandMessage::decode(bytes.as_slice()) {
+        Ok(land) => land,
+        Err(err) if replace_corrupt => {
+            tracing::warn!(%err, mayhem_id, "LandMessage nelze dekódovat, vytvářím minimální");
+            data::LandMessage {
+                id: Some(mayhem_id.to_owned()),
+                ..Default::default()
+            }
+        }
+        Err(err) => return Err(format!("land nelze dekódovat: {err}")),
+    };
+
+    land.custom_friend_action_data.clear();
+    for limit in &mut land.action_limit_data {
+        limit.time = Some(0);
+    }
+    if let Some(friend_data) = &mut land.friend_data {
+        friend_data.last_played_time = Some(0);
+    }
+    if let Some(count) = &mut land.all_friend_actions_count {
+        count.time = Some(0);
+        count.count = Some(0);
+    }
+    land.friend_list_data.clear();
+    land.friend_list_data_is_created_and_saved = Some(false);
+
+    std::fs::write(save_path, land.encode_to_vec())
+        .map_err(|err| format!("nelze zapsat land: {err}"))
+}
+
 /// POST admin/resetTimers – reset denních friend timerů v land souboru.
 async fn reset_timers(
     State(state): State<AppState>,
@@ -52,39 +93,9 @@ async fn reset_timers(
             }
             Err(response) => return response,
         };
-        let bytes = match std::fs::read(&save_path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                tracing::error!(%err, path = save_path, "čtení landu selhalo");
-                return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset timers")
-                    .into_response();
-            }
-        };
         // Jako originál: poškozený land se nahradí minimálním.
-        let mut land = data::LandMessage::decode(bytes.as_slice()).unwrap_or_else(|err| {
-            tracing::warn!(%err, mayhem_id, "LandMessage nelze dekódovat, vytvářím minimální");
-            data::LandMessage {
-                id: Some(mayhem_id.clone()),
-                ..Default::default()
-            }
-        });
-
-        land.custom_friend_action_data.clear();
-        for limit in &mut land.action_limit_data {
-            limit.time = Some(0);
-        }
-        if let Some(friend_data) = &mut land.friend_data {
-            friend_data.last_played_time = Some(0);
-        }
-        if let Some(count) = &mut land.all_friend_actions_count {
-            count.time = Some(0);
-            count.count = Some(0);
-        }
-        land.friend_list_data.clear();
-        land.friend_list_data_is_created_and_saved = Some(false);
-
-        if let Err(err) = std::fs::write(&save_path, land.encode_to_vec()) {
-            tracing::error!(%err, path = save_path, "zápis landu selhal");
+        if let Err(err) = reset_timers_file(&save_path, &mayhem_id, true) {
+            tracing::error!(%err, path = save_path, "reset timerů selhal");
             return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset timers").into_response();
         }
         tracing::info!(mayhem_id, "friend timery resetovány");

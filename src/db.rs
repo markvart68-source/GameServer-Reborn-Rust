@@ -351,6 +351,12 @@ impl Database {
             "DELETE FROM Friends WHERE ownerMayhemId = ?1 OR friendMayhemId = ?1",
             params![mayhem_id],
         )?;
+        // Ban/whitelist smazaného hráče nemá smysl držet; historie
+        // přihlášení (PlayerLogins) zůstává jako admin přehled.
+        conn.execute(
+            "DELETE FROM PlayerAccess WHERE mayhem_id = ?1",
+            params![mayhem_id],
+        )?;
         Ok(conn.execute(
             "DELETE FROM UserData WHERE MayhemId = ?1",
             params![mayhem_id],
@@ -1047,6 +1053,182 @@ impl Database {
         Ok(self.lock().execute("DELETE FROM AdminAccount", [])?)
     }
 
+    // --- Ban / whitelist hráčů a přehled přihlášení ---
+
+    /// Všechna MayhemId existujících hráčů (pro hromadné akce
+    /// „všem“), seřazená podle UserId.
+    pub fn all_mayhem_ids(&self) -> Result<Vec<String>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT MayhemId FROM UserData
+             WHERE MayhemId IS NOT NULL AND MayhemId != ''
+             ORDER BY UserId",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Ban/whitelist stav hráče; hráč bez záznamu = výchozí
+    /// (nezabanovaný, mimo whitelist), takže existující databáze
+    /// i noví hráči fungují beze změny.
+    pub fn player_access(&self, mayhem_id: &str) -> Result<PlayerAccess, DbError> {
+        let access = self
+            .lock()
+            .query_row(
+                "SELECT mayhem_id, banned, ban_reason, banned_at, banned_by, whitelisted
+                 FROM PlayerAccess WHERE mayhem_id = ?1",
+                params![mayhem_id],
+                |row| {
+                    Ok(PlayerAccess {
+                        mayhem_id: row.get(0)?,
+                        banned: row.get::<_, i64>(1)? != 0,
+                        ban_reason: row.get(2)?,
+                        banned_at: row.get(3)?,
+                        banned_by: row.get(4)?,
+                        whitelisted: row.get::<_, i64>(5)? != 0,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(access.unwrap_or_else(|| PlayerAccess {
+            mayhem_id: mayhem_id.to_owned(),
+            ..Default::default()
+        }))
+    }
+
+    /// Ban/whitelist stav všech hráčů se záznamem (výpis v dashboardu).
+    pub fn all_player_access(&self) -> Result<Vec<PlayerAccess>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT mayhem_id, banned, ban_reason, banned_at, banned_by, whitelisted
+             FROM PlayerAccess",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(PlayerAccess {
+                mayhem_id: row.get(0)?,
+                banned: row.get::<_, i64>(1)? != 0,
+                ban_reason: row.get(2)?,
+                banned_at: row.get(3)?,
+                banned_by: row.get(4)?,
+                whitelisted: row.get::<_, i64>(5)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Zabanuje hráče (s důvodem a autorem pro audit), nebo ban
+    /// zruší (důvod/autor/čas se vyčistí). Whitelist příznak se
+    /// nemění. Vrací výsledný stav.
+    pub fn set_player_banned(
+        &self,
+        mayhem_id: &str,
+        banned: bool,
+        reason: &str,
+        actor: &str,
+        now: i64,
+    ) -> Result<PlayerAccess, DbError> {
+        self.lock().execute(
+            "INSERT INTO PlayerAccess
+                 (mayhem_id, banned, ban_reason, banned_at, banned_by, whitelisted, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
+             ON CONFLICT(mayhem_id) DO UPDATE SET
+                 banned = ?2, ban_reason = ?3, banned_at = ?4,
+                 banned_by = ?5, updated_at = ?6",
+            params![
+                mayhem_id,
+                banned as i64,
+                if banned { Some(reason) } else { None },
+                if banned { Some(now) } else { None },
+                if banned { Some(actor) } else { None },
+                now,
+            ],
+        )?;
+        self.player_access(mayhem_id)
+    }
+
+    /// Přidá/odebere hráče z whitelistu. Ban se nemění.
+    /// Vrací výsledný stav.
+    pub fn set_player_whitelisted(
+        &self,
+        mayhem_id: &str,
+        whitelisted: bool,
+        now: i64,
+    ) -> Result<PlayerAccess, DbError> {
+        self.lock().execute(
+            "INSERT INTO PlayerAccess
+                 (mayhem_id, banned, ban_reason, banned_at, banned_by, whitelisted, updated_at)
+             VALUES (?1, 0, NULL, NULL, NULL, ?2, ?3)
+             ON CONFLICT(mayhem_id) DO UPDATE SET
+                 whitelisted = ?2, updated_at = ?3",
+            params![mayhem_id, whitelisted as i64, now],
+        )?;
+        self.player_access(mayhem_id)
+    }
+
+    /// Zapíše přihlášení hráče do hry (connect auth/token):
+    /// kdy, kdo (MayhemId/UserId/jméno), IP pokud je známá,
+    /// metoda a výsledek (`ok` / `banned` / `not_whitelisted`).
+    /// Nikdy tokeny ani hesla. Drží se posledních
+    /// [`PLAYER_LOGINS_KEEP`] záznamů, starší se při zápisu mažou.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_player_login(
+        &self,
+        mayhem_id: &str,
+        user_id: Option<i64>,
+        user_name: Option<&str>,
+        ip: &str,
+        method: &str,
+        result: &str,
+        created_at: i64,
+    ) -> Result<(), DbError> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO PlayerLogins
+                 (mayhem_id, user_id, user_name, ip, method, result, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                mayhem_id, user_id, user_name, ip, method, result, created_at
+            ],
+        )?;
+        conn.execute(
+            "DELETE FROM PlayerLogins
+             WHERE id NOT IN (
+                 SELECT id FROM PlayerLogins ORDER BY id DESC LIMIT ?1
+             )",
+            params![PLAYER_LOGINS_KEEP],
+        )?;
+        Ok(())
+    }
+
+    /// Posledních `limit` přihlášení, nejnovější první;
+    /// `mayhem_id` volitelně filtruje na jednoho hráče.
+    pub fn list_player_logins(
+        &self,
+        limit: i64,
+        mayhem_id: Option<&str>,
+    ) -> Result<Vec<PlayerLogin>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, mayhem_id, user_id, user_name, ip, method, result, created_at
+             FROM PlayerLogins
+             WHERE ?1 IS NULL OR mayhem_id = ?1
+             ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![mayhem_id, limit.clamp(1, 1000)], |row| {
+            Ok(PlayerLogin {
+                id: row.get(0)?,
+                mayhem_id: row.get(1)?,
+                user_id: row.get(2)?,
+                user_name: row.get(3)?,
+                ip: row.get(4)?,
+                method: row.get(5)?,
+                result: row.get(6)?,
+                created_at: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     // --- Audit log admin akcí ---
 
     /// Zapíše záznam do audit logu: kdo (`actor` – e-mail
@@ -1096,6 +1278,43 @@ impl Database {
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+}
+
+/// Kolik záznamů přehledu přihlášení se drží (starší se při
+/// zápisu mažou, stejně jako audit log).
+pub const PLAYER_LOGINS_KEEP: i64 = 10_000;
+
+/// Ban/whitelist stav hráče (tabulka PlayerAccess). Hráč bez
+/// záznamu má výchozí hodnoty: nezabanovaný, mimo whitelist.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlayerAccess {
+    pub mayhem_id: String,
+    pub banned: bool,
+    /// Důvod banu zadaný adminem (zobrazí se hráči při odmítnutí).
+    pub ban_reason: Option<String>,
+    /// Unix sekundy banu.
+    pub banned_at: Option<i64>,
+    /// Kdo banoval (e-mail admina, nebo `x-admin-key`).
+    pub banned_by: Option<String>,
+    pub whitelisted: bool,
+}
+
+/// Řádek tabulky PlayerLogins – jedno přihlášení hráče do hry.
+/// Bez citlivých dat (žádné tokeny/hesla).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerLogin {
+    pub id: i64,
+    pub mayhem_id: String,
+    pub user_id: Option<i64>,
+    pub user_name: Option<String>,
+    /// IP klienta, pokud je známá (jinak prázdná).
+    pub ip: String,
+    /// `connect_auth` / `connect_token` / `connect_tokeninfo`.
+    pub method: String,
+    /// `ok` / `banned` / `not_whitelisted`.
+    pub result: String,
+    /// Unix sekundy.
+    pub created_at: i64,
 }
 
 /// Kolik záznamů audit logu se drží (starší se při zápisu mažou).
@@ -1223,6 +1442,29 @@ CREATE TABLE IF NOT EXISTS AdminAuditLog (
 );
 CREATE INDEX IF NOT EXISTS idx_admin_audit_log_created
     ON AdminAuditLog(created_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS PlayerAccess (
+    mayhem_id TEXT PRIMARY KEY,
+    banned INTEGER NOT NULL DEFAULT 0,
+    ban_reason TEXT,
+    banned_at INTEGER,
+    banned_by TEXT,
+    whitelisted INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS PlayerLogins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mayhem_id TEXT NOT NULL,
+    user_id INTEGER,
+    user_name TEXT,
+    ip TEXT NOT NULL DEFAULT '',
+    method TEXT NOT NULL,
+    result TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_player_logins_created
+    ON PlayerLogins(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_player_logins_mayhem
+    ON PlayerLogins(mayhem_id, id DESC);
 ";
 
 #[cfg(test)]
@@ -1271,6 +1513,68 @@ mod tests {
         assert_eq!(entries[0].detail, "backup-1.zip");
         assert_eq!(entries[1].action, "login");
         assert_eq!(db.list_audit_log(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn player_access_ban_whitelist_roundtrip() {
+        let db = Database::open_in_memory().unwrap();
+        // Hráč bez záznamu: výchozí stav, přihlášení nic nebrání.
+        let access = db.player_access("111").unwrap();
+        assert!(!access.banned && !access.whitelisted);
+
+        let access = db
+            .set_player_whitelisted("111", true, 1_700_000_000)
+            .unwrap();
+        assert!(access.whitelisted && !access.banned);
+
+        let access = db
+            .set_player_banned("111", true, "podvádění", "admin@example.com", 1_700_000_060)
+            .unwrap();
+        assert!(access.banned);
+        assert_eq!(access.ban_reason.as_deref(), Some("podvádění"));
+        assert_eq!(access.banned_by.as_deref(), Some("admin@example.com"));
+        assert!(access.whitelisted, "ban nesmí smazat whitelist");
+
+        let access = db
+            .set_player_banned("111", false, "", "admin@example.com", 1_700_000_120)
+            .unwrap();
+        assert!(!access.banned);
+        assert_eq!(access.ban_reason, None);
+        assert!(access.whitelisted);
+        assert_eq!(db.all_player_access().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn player_logins_roundtrip_and_filter() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_player_login(
+            "111",
+            Some(1001),
+            Some("Homer"),
+            "127.0.0.1",
+            "connect_auth",
+            "ok",
+            1_700_000_000,
+        )
+        .unwrap();
+        db.insert_player_login(
+            "222",
+            Some(1002),
+            Some("Marge"),
+            "",
+            "connect_token",
+            "banned",
+            1_700_000_060,
+        )
+        .unwrap();
+        let all = db.list_player_logins(10, None).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].mayhem_id, "222");
+        assert_eq!(all[0].result, "banned");
+        let filtered = db.list_player_logins(10, Some("111")).unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].ip, "127.0.0.1");
+        assert_eq!(db.list_player_logins(1, None).unwrap().len(), 1);
     }
 
     #[test]
