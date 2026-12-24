@@ -81,6 +81,9 @@ async fn main() -> anyhow::Result<()> {
     spawn_backup_scheduler(state.clone());
     gameserver_reborn::event_schedule::spawn_scheduler(state.clone());
     gameserver_reborn::updater::spawn_startup_check(state.clone());
+    // Volitelný Discord Rich Presence (výchozí vypnutý; běží
+    // v pozadí a jeho selhání server nikdy neovlivní).
+    gameserver_reborn::discord_presence::spawn(state.clone());
     // Kanál, kterým updater po instalaci vyžádá graceful shutdown;
     // novou binárku pak spustí kód níže po ukončení serveru.
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);

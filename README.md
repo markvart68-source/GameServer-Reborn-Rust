@@ -726,3 +726,41 @@ update_channel = "stable"  # "stable" | "alpha"
 - Chyba kontroly/instalace server nikdy neshodí, jen se zaloguje
   a ukáže v dashboardu. Stažené balíčky se rozbalují do
   `updates/<verze>/`.
+
+## Discord Rich Presence
+
+Volitelné, výchozí vypnuté. Když server běží na počítači, kde
+běží i Discord klient, umí v něm nastavit Rich Presence aktivitu
+(„Playing …“ u tvého profilu): text z konfigurace a jako stav
+počet online hráčů a verzi serveru, s časem od startu serveru.
+Aktualizuje se každých 30 s a při změně počtu hráčů. Komunikace
+jde přes lokální Discord IPC (unix socket `discord-ipc-0..9`,
+na Windows named pipe `\\.\pipe\discord-ipc-N`), žádný token
+ani bot není potřeba. V Dockeru nebo na vzdáleném serveru bez
+Discord klienta nemá zapnutí smysl.
+
+Nastavení v `config.toml`:
+
+```toml
+discord_presence_enabled = true
+discord_app_id = ""   # Application ID vlastní aplikace (viz níže)
+discord_presence_text = "Hosting Project Eden TSTO server by Avariss"
+```
+
+1. Na [Discord Developer Portal](https://discord.com/developers/applications)
+   vytvoř novou aplikaci – její **název** se v Discordu ukáže
+   jako název aktivity (např. „Project Eden“), volitelně jí
+   v Rich Presence → Art Assets nahraj obrázek.
+2. Zkopíruj **Application ID** aplikace do `discord_app_id`
+   a zapni `discord_presence_enabled = true` (lze i přes
+   prostředí `GSR_DISCORD_PRESENCE_ENABLED` /
+   `GSR_DISCORD_APP_ID` / `GSR_DISCORD_PRESENCE_TEXT`).
+3. Restartuj server a měj spuštěný Discord klient na stejném
+   počítači (a v Discordu zapnuté „Display current activity“).
+
+Selhání nikdy neovlivní běh serveru: neběžící Discord, chybějící
+nebo špatné app ID se jen zaloguje (bez opakovaného spamu)
+a připojení se zkouší znovu s rostoucím odstupem, takže po
+spuštění Discordu se aktivita nastaví sama. Text delší než
+128 znaků se ořízne (limit Discordu), prázdný text použije
+výchozí.

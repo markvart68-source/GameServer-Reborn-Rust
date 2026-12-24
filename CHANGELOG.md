@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Discord Rich Presence (volitelné, výchozí vypnuto):
+  `discord_presence_enabled = true` + `discord_app_id` (ID
+  vlastní aplikace z Discord Developer Portal, její název se
+  ukáže jako název aktivity) nastaví přes lokální Discord IPC
+  (unix socket `discord-ipc-0..9`, Windows named pipe) aktivitu
+  v Discord klientovi na stejném počítači – `details` z
+  `discord_presence_text` (výchozí „Hosting Project Eden TSTO
+  server by Avariss“), `state` = počet online hráčů a verze
+  serveru, aktualizace každých 30 s a při změně počtu hráčů,
+  reconnect s rostoucím odstupem. Protokol je implementovaný
+  ručně bez nové závislosti; neběžící Discord ani špatné app ID
+  server nikdy neshodí ani nezpomalí, jen se zaloguje bez spamu.
+
 - Více účtů admin dashboardu s rolemi: `admin` smí vše,
   `moderator` jen čtení a bezpečné akce (ban/whitelist,
   donuty, reset timerů, event a jeho plánování, vytvoření

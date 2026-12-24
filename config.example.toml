@@ -145,3 +145,17 @@ daily_reward_donuts = 0
 # dat, žádné e-maily ani MayhemId; bez landu/úrovně se hráč
 # zobrazí s úrovní 1). false = sekce i API bez dat.
 leaderboard_enabled = true
+# Discord Rich Presence (volitelné, výchozí vypnuto): server přes
+# lokální Discord IPC nastaví aktivitu v Discord klientovi běžícím
+# na stejném počítači (details = text níže, state = počet online
+# hráčů + verze serveru; aktualizace každých 30 s a při změně
+# počtu hráčů). V Dockeru/na serveru bez Discordu nemá smysl.
+# Selhání (Discord neběží, špatné app ID) server nikdy neshodí
+# ani nezpomalí – jen se zaloguje a zkouší se to znovu.
+discord_presence_enabled = false
+# ID vlastní aplikace: na https://discord.com/developers/applications
+# vytvoř aplikaci (její název se v Discordu ukáže jako název
+# aktivity) a zkopíruj sem Application ID. Prázdné = nenastavovat.
+discord_app_id = ""
+# Text aktivity; prázdný = výchozí text níže.
+discord_presence_text = "Hosting Project Eden TSTO server by Avariss"
