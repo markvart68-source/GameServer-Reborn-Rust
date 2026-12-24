@@ -3,8 +3,8 @@
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,1,0,5
- PRODUCTVERSION 0,1,0,5
+ FILEVERSION 0,1,0,6
+ PRODUCTVERSION 0,1,0,6
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -17,11 +17,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Project Eden"
             VALUE "FileDescription", "Project-Eden spoustec"
-            VALUE "FileVersion", "0.1.0-alpha.5"
+            VALUE "FileVersion", "0.1.0-alpha.6"
             VALUE "InternalName", "Project-Eden"
             VALUE "OriginalFilename", "Project-Eden.exe"
             VALUE "ProductName", "Project-Eden"
-            VALUE "ProductVersion", "0.1.0-alpha.5"
+            VALUE "ProductVersion", "0.1.0-alpha.6"
         END
     END
     BLOCK "VarFileInfo"

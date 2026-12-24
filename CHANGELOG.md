@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.0-alpha.6 — 2026-12-24
+
 - **Předělaný user dashboard** (`/userdash` včetně přihlášení
   a registrace): místo textu přes celostránkový obrázek pozadí
   jsou sekce v kartách s pevným pozadím ve stylu admin
