@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.5 — 2026-12-24
 
 - **Živá konzole** v admin dashboardu (`/dashboard/console`):
   živý stream log řádků přes SSE
