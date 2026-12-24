@@ -300,6 +300,27 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   (`/dashboard/audit`), API `GET /dashboard/api/audit?limit=200`
   (jen pro admina).
 
+### Status stránka a průvodce prvním spuštěním
+
+- **Veřejná status stránka** na `/status` (jednoduché HTML),
+  strojově čitelná varianta na `/status.json`, případně
+  `/status?format=json`. Ukazuje název serveru
+  (`server_name` v `config.toml`, výchozí `GameServer-Reborn`),
+  online/offline stav, počet připojených hráčů, verzi serveru
+  a uptime. Neobsahuje žádná citlivá data (žádné e-maily,
+  klíče ani cesty) a nedotazuje se databáze, takže server
+  nezatěžuje. Vypnout jde přes `status_page_enabled = false`
+  (endpoint pak vrací 404 jako neznámá cesta); změny platí po
+  restartu. Když je server z dashboardu zastavený (Stop),
+  stránka dál odpovídá a hlásí offline.
+- **Průvodce prvním spuštěním** je checklist na hlavní stránce
+  admin dashboardu (General): admin účet vytvořen, SMTP/TSTO
+  API nastaveno, DLC složka existuje a obsahuje soubory,
+  zálohy zapnuté a poslední záloha proběhla, autoupdate
+  režim a kanál. U nesplněných položek je stručný návod
+  a odkaz na příslušnou sekci dashboardu; když je vše
+  splněné, checklist se schová a zůstane jen potvrzení.
+
 ## Provoz (Fáze 5)
 
 - **Zálohy (modul 24):** ZIP adresáře `data/` včetně

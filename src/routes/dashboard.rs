@@ -152,9 +152,23 @@ struct LoginPage;
 #[template(path = "dashboard/setup.html")]
 struct SetupPage;
 
+/// Jedna položka průvodce prvním spuštěním na hlavní
+/// stránce dashboardu.
+pub struct ChecklistItem {
+    pub label: String,
+    pub done: bool,
+    pub detail: String,
+    /// Odkaz na stránku, kde se položka řeší (prázdné = bez odkazu).
+    pub link: String,
+    pub link_label: String,
+}
+
 #[derive(Template)]
 #[template(path = "dashboard/general.html")]
-struct GeneralPage;
+struct GeneralPage {
+    checklist: Vec<ChecklistItem>,
+    checklist_all_done: bool,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/event.html")]
@@ -198,6 +212,10 @@ fn admin_page<T: Template>(state: &AppState, headers: &HeaderMap, page: T) -> Re
     if is_admin(state, headers) {
         return render(page);
     }
+    unauthenticated_page(state)
+}
+
+fn unauthenticated_page(state: &AppState) -> Response {
     match state.db.admin_account() {
         Ok(None) => render(SetupPage),
         Ok(Some(_)) => render(LoginPage),
@@ -216,7 +234,6 @@ macro_rules! page_handler {
     };
 }
 
-page_handler!(general, GeneralPage);
 page_handler!(event, EventPage);
 page_handler!(users, UsersPage);
 page_handler!(players, PlayersPage);
@@ -226,6 +243,236 @@ page_handler!(config_page, ConfigPage);
 page_handler!(logs, LogsPage);
 page_handler!(security_page, SecurityPage);
 page_handler!(audit_page, AuditPage);
+
+// --- Průvodce prvním spuštěním (checklist na General) ---
+
+fn checklist_item(
+    label: &str,
+    done: bool,
+    detail: String,
+    link: &str,
+    link_label: &str,
+) -> ChecklistItem {
+    ChecklistItem {
+        label: label.to_owned(),
+        done,
+        detail,
+        link: link.to_owned(),
+        link_label: link_label.to_owned(),
+    }
+}
+
+/// Je nastavené odesílání ověřovacích kódů (SMTP, nebo TSTO API)?
+/// Výchozí ukázkové SMTP hodnoty se za nastavené nepočítají.
+fn email_setup(config: &crate::config::Config) -> (bool, String) {
+    let smtp_ok = config.use_smtp
+        && !config.smtp_host.trim().is_empty()
+        && config.smtp_host != "mail.example.com"
+        && !config.smtp_user.trim().is_empty()
+        && !config.smtp_pass.is_empty();
+    let tsto_ok = config.use_tsto_api
+        && !config.tsto_api_key.trim().is_empty()
+        && !config.tsto_api_team.trim().is_empty();
+    if smtp_ok && tsto_ok {
+        (true, "SMTP i TSTO API jsou zapnuté.".to_owned())
+    } else if smtp_ok {
+        (true, "SMTP je zapnuté.".to_owned())
+    } else if tsto_ok {
+        (true, "TSTO API je zapnuté.".to_owned())
+    } else if config.use_smtp {
+        (
+            false,
+            "SMTP je zapnuté, ale chybí skutečné údaje (smtp_host/smtp_user/smtp_pass) \
+             v config.toml; bez nich se ověřovací kódy neodešlou."
+                .to_owned(),
+        )
+    } else if config.use_tsto_api {
+        (
+            false,
+            "TSTO API je zapnuté, ale chybí tsto_api_key nebo tsto_api_team v config.toml."
+                .to_owned(),
+        )
+    } else {
+        (
+            false,
+            "SMTP ani TSTO API není zapnuté – ověřovací kódy se neposílají ani \
+             nekontrolují. Pro veřejný provoz zapni use_smtp, nebo use_tsto_api \
+             v config.toml a server restartuj."
+                .to_owned(),
+        )
+    }
+}
+
+/// Počet DLC souborů v adresáři (rekurzivně, s limitem průchodu;
+/// README a podobné zástupné soubory se nepočítají).
+fn count_dlc_files(dir: &std::path::Path) -> usize {
+    let mut count = 0;
+    let mut stack = vec![dir.to_owned()];
+    let mut visited = 0;
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > 10_000 {
+                return count;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if !matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("README.txt" | ".gitkeep" | ".DS_Store")
+            ) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// Stav prvního nastavení pro checklist. Čte jen konfiguraci,
+/// existenci admin účtu, DLC adresář a seznam záloh – žádné
+/// citlivé hodnoty (hesla, klíče) se do stránky nedostanou.
+pub fn setup_checklist(state: &AppState) -> Vec<ChecklistItem> {
+    let config = &state.config;
+    let mut items = Vec::new();
+
+    let admin_exists = matches!(state.db.admin_account(), Ok(Some(_)));
+    items.push(checklist_item(
+        "Admin účet vytvořen",
+        admin_exists,
+        if admin_exists {
+            "Přihlášení do dashboardu e-mailem a heslem je nastavené.".to_owned()
+        } else {
+            "Admin účet zatím neexistuje – odhlas se (nebo otevři dashboard \
+             bez x-admin-key) a dokonči setup formulář."
+                .to_owned()
+        },
+        "/dashboard/security",
+        "Zabezpečení",
+    ));
+
+    let (email_done, email_detail) = email_setup(config);
+    items.push(checklist_item(
+        "SMTP / TSTO API nastaveno",
+        email_done,
+        email_detail,
+        "/dashboard/config",
+        "Konfigurace",
+    ));
+
+    let dlc_dir = config.dlc_directory.display().to_string();
+    let (dlc_done, dlc_detail) = if !config.serve_dlcs_locally {
+        (
+            true,
+            "Lokální servírování DLC je vypnuté (serve_dlcs_locally = false).".to_owned(),
+        )
+    } else if !config.dlc_directory.is_dir() {
+        (
+            false,
+            format!("Složka {dlc_dir} neexistuje – vytvoř ji a nahraj do ní DLC soubory hry."),
+        )
+    } else {
+        let files = count_dlc_files(&config.dlc_directory);
+        if files > 0 {
+            (true, format!("Složka {dlc_dir} obsahuje {files} souborů."))
+        } else {
+            (
+                false,
+                format!(
+                    "Složka {dlc_dir} neobsahuje žádné DLC soubory – nahraj do ní DLC soubory \
+                     hry, jinak si je klient nestáhne."
+                ),
+            )
+        }
+    };
+    items.push(checklist_item(
+        "DLC složka existuje a obsahuje soubory",
+        dlc_done,
+        dlc_detail,
+        "",
+        "",
+    ));
+
+    let last_backup_ms = state
+        .backups
+        .last_backup_ms()
+        .into_iter()
+        .chain(
+            state
+                .backups
+                .list_backups()
+                .first()
+                .map(|backup| backup.timestamp)
+                .filter(|timestamp| *timestamp > 0),
+        )
+        .max();
+    let (backup_done, backup_detail) = if config.backup_interval_ms == 0 {
+        (
+            false,
+            "Automatické zálohy jsou vypnuté (backup_interval_ms = 0). \
+             Nastav interval v config.toml, nebo zálohuj ručně."
+                .to_owned(),
+        )
+    } else if let Some(timestamp) = last_backup_ms {
+        (
+            true,
+            format!(
+                "Automatické zálohy běží, poslední záloha: {}.",
+                super::common::iso8601_utc(timestamp / 1000)
+            ),
+        )
+    } else {
+        (
+            false,
+            "Automatické zálohy jsou zapnuté, ale zatím žádná neproběhla \
+             (první běží krátce po startu) – případně vytvoř zálohu ručně."
+                .to_owned(),
+        )
+    };
+    items.push(checklist_item(
+        "Zálohy zapnuté a poslední záloha proběhla",
+        backup_done,
+        backup_detail,
+        "/dashboard/backups",
+        "Zálohy",
+    ));
+
+    let mode = config.auto_update.as_str();
+    let channel = config.update_channel.as_str();
+    items.push(checklist_item(
+        "Autoupdate režim a kanál",
+        config.auto_update != crate::config::AutoUpdateMode::Off,
+        if config.auto_update == crate::config::AutoUpdateMode::Off {
+            format!(
+                "Režim: {mode}, kanál: {channel} – nové verze se nekontrolují. \
+                 Zvaž auto_update = \"check\" v config.toml."
+            )
+        } else {
+            format!("Režim: {mode}, kanál: {channel}.")
+        },
+        "/dashboard/config",
+        "Konfigurace",
+    ));
+
+    items
+}
+
+/// Hlavní stránka dashboardu včetně průvodce prvním spuštěním.
+/// Checklist se počítá jen pro přihlášeného admina.
+async fn general(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return unauthenticated_page(&state);
+    }
+    let checklist = setup_checklist(&state);
+    let checklist_all_done = checklist.iter().all(|item| item.done);
+    render(GeneralPage {
+        checklist,
+        checklist_all_done,
+    })
+}
 
 // --- Přihlášení, setup a 2FA ---
 

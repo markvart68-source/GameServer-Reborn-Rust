@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use axum::extract::{ConnectInfo, MatchedPath, Request, State};
+use axum::extract::{ConnectInfo, MatchedPath, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -112,6 +112,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(root))
         .route("/health", get(health))
+        .route("/status", get(status_page))
+        .route("/status.json", get(status_json))
         .route("/metrics", get(metrics_endpoint))
         .merge(crate::routes::router(&state.config))
         .fallback(not_found)
@@ -219,6 +221,9 @@ async fn server_status(State(state): State<AppState>, request: Request, next: Ne
         && path != "/"
         && path != "/health"
         && path != "/metrics"
+        // Status stránka musí umět nahlásit i vypnutý server.
+        && path != "/status"
+        && path != "/status.json"
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -333,6 +338,115 @@ async fn health(State(state): State<AppState>) -> Response {
     (status_code, Json(body)).into_response()
 }
 
+/// Veřejná status stránka (`/status`, JSON na `/status.json`
+/// nebo `/status?format=json`). Jen necitlivé údaje: název
+/// serveru z configu, online stav, počet připojených hráčů,
+/// verze a uptime – žádné e-maily, klíče ani cesty. Bez dotazu
+/// do databáze, takže server nezatěžuje; vypnutá přes
+/// `status_page_enabled = false` vrací stejné 404 jako
+/// neznámá cesta.
+#[derive(Serialize)]
+struct StatusResponse {
+    status: &'static str,
+    online: bool,
+    server_name: String,
+    version: &'static str,
+    players_online: usize,
+    uptime_secs: u64,
+}
+
+fn status_data(state: &AppState) -> StatusResponse {
+    let online = state.running.load(Ordering::Relaxed);
+    StatusResponse {
+        status: if online { "online" } else { "offline" },
+        online,
+        server_name: state.config.server_name.clone(),
+        version: env!("CARGO_PKG_VERSION"),
+        players_online: state.sessions.active_player_count(),
+        uptime_secs: state.started_at.elapsed().as_secs(),
+    }
+}
+
+fn status_json_response(state: &AppState) -> Response {
+    if !state.config.status_page_enabled {
+        return (StatusCode::NOT_FOUND, "Do'h! Error 404").into_response();
+    }
+    (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "public, max-age=5")],
+        Json(status_data(state)),
+    )
+        .into_response()
+}
+
+async fn status_json(State(state): State<AppState>) -> Response {
+    status_json_response(&state)
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn format_uptime(secs: u64) -> String {
+    let (days, hours, minutes) = (secs / 86_400, (secs % 86_400) / 3600, (secs % 3600) / 60);
+    if days > 0 {
+        format!("{days} d {hours} h {minutes} min")
+    } else if hours > 0 {
+        format!("{hours} h {minutes} min")
+    } else if minutes > 0 {
+        format!("{minutes} min")
+    } else {
+        format!("{secs} s")
+    }
+}
+
+async fn status_page(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if query.get("format").is_some_and(|format| format == "json") {
+        return status_json_response(&state);
+    }
+    if !state.config.status_page_enabled {
+        return (StatusCode::NOT_FOUND, "Do'h! Error 404").into_response();
+    }
+    let data = status_data(&state);
+    let name = escape_html(&data.server_name);
+    let (state_label, state_color) = if data.online {
+        ("Online", "#2e7d32")
+    } else {
+        ("Offline", "#c62828")
+    };
+    let html = format!(
+        "<!DOCTYPE html>\n<html lang=\"cs\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\
+         <title>{name} – status serveru</title>\n\
+         <style>body{{font-family:system-ui,sans-serif;margin:2rem auto;max-width:32rem;padding:0 1rem}}\
+         .dot{{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:{state_color}}}\
+         table{{border-collapse:collapse}}td{{padding:.3rem 1rem .3rem 0}}</style>\n</head>\n<body>\n\
+         <h1>{name}</h1>\n\
+         <p><span class=\"dot\"></span> <strong>{state_label}</strong></p>\n\
+         <table>\n\
+         <tr><td>Připojení hráči</td><td>{players}</td></tr>\n\
+         <tr><td>Verze serveru</td><td>{version}</td></tr>\n\
+         <tr><td>Uptime</td><td>{uptime}</td></tr>\n\
+         </table>\n</body>\n</html>\n",
+        players = data.players_online,
+        version = data.version,
+        uptime = format_uptime(data.uptime_secs),
+    );
+    (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "public, max-age=5")],
+        axum::response::Html(html),
+    )
+        .into_response()
+}
+
 /// Originál přepisuje `//director` na `/director` – herní klient občas
 /// posílá dvojité lomítko. Zachováváme stejné chování.
 async fn normalize_double_slash(mut request: Request, next: Next) -> Response {
@@ -399,6 +513,83 @@ mod tests {
         assert_eq!(body["database"], "ok");
         assert_eq!(body["user_count"], 0);
         assert_eq!(body["active_sessions"], 0);
+    }
+
+    fn test_router_with(config: Config) -> (AppService, AppState) {
+        let state = AppState::new(
+            config,
+            Database::open_in_memory().unwrap(),
+            Arc::new(SessionManager::default()),
+        );
+        (service(state.clone()), state)
+    }
+
+    #[tokio::test]
+    async fn status_page_html_and_json() {
+        let config = Config {
+            server_name: "Můj <server>".to_owned(),
+            admin_key: "tajny-klic".to_owned(),
+            ..Config::default()
+        };
+        let (app, _state) = test_router_with(config);
+
+        let response = app
+            .clone()
+            .oneshot(Request::get("/status").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        assert!(body.contains("Online"), "{body}");
+        assert!(body.contains("Můj &lt;server&gt;"), "{body}");
+        assert!(body.contains(env!("CARGO_PKG_VERSION")), "{body}");
+        assert!(!body.contains("tajny-klic"), "{body}");
+
+        for uri in ["/status.json", "/status?format=json"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            let body: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+            assert_eq!(body["status"], "online", "{uri}");
+            assert_eq!(body["online"], true, "{uri}");
+            assert_eq!(body["server_name"], "Můj <server>", "{uri}");
+            assert_eq!(body["players_online"], 0, "{uri}");
+            assert_eq!(body["version"], env!("CARGO_PKG_VERSION"), "{uri}");
+            assert!(body.get("admin_key").is_none(), "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn status_page_disabled_is_404_and_offline_still_reports() {
+        let config = Config {
+            status_page_enabled: false,
+            ..Config::default()
+        };
+        let (app, _state) = test_router_with(config);
+        for uri in ["/status", "/status.json", "/status?format=json"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+
+        // Vypnutý server (dashboard Stop) status stránka nahlásí,
+        // místo aby sama vracela 503.
+        let (app, state) = test_router_with(Config::default());
+        state.running.store(false, Ordering::Relaxed);
+        let response = app
+            .oneshot(Request::get("/status.json").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+        assert_eq!(body["status"], "offline");
+        assert_eq!(body["online"], false);
     }
 
     #[tokio::test]

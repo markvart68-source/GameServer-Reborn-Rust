@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Veřejná status stránka `/status` (JSON na `/status.json` nebo
+  `/status?format=json`): název serveru (`server_name`
+  v configu), online/offline stav, počet připojených hráčů,
+  verze a uptime. Bez citlivých dat a bez dotazu do databáze.
+  Vypnutí přes `status_page_enabled = false` (endpoint pak
+  vrací 404); výchozí je zapnuto. Vypnutý server (dashboard
+  Stop) stránka nahlásí jako offline.
+- Průvodce prvním spuštěním v admin dashboardu: checklist na
+  hlavní stránce (General) – admin účet vytvořen, SMTP/TSTO
+  nastaveno, DLC složka existuje a obsahuje soubory, zálohy
+  zapnuté a poslední záloha proběhla, autoupdate režim/kanál.
+  U nesplněných položek je návod a odkaz na příslušnou sekci;
+  po splnění všeho se zobrazí jen potvrzení, že je hotovo.
 - Rate limiting herního API a ověřovacích kódů (konfigurovatelné
   v `config.toml`, 0 = vypnuto): herní API max. 600 requestů/min
   na IP (`rate_limit_game_per_minute`, vysoko nad běžným hraním),

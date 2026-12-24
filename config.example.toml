@@ -70,3 +70,9 @@ rate_limit_game_per_minute = 600
 # Při překročení server vrací 429 s hlavičkou Retry-After.
 rate_limit_code_email_per_10_minutes = 5
 rate_limit_code_ip_per_10_minutes = 20
+# Veřejná status stránka /status (JSON na /status.json nebo
+# /status?format=json): online stav, počet připojených hráčů,
+# verze a uptime, bez citlivých dat. false = endpoint vrací 404.
+status_page_enabled = true
+# Název serveru zobrazený na status stránce.
+server_name = "GameServer-Reborn"

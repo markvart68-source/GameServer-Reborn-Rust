@@ -1316,3 +1316,104 @@ async fn admin_password_change_and_login_rate_limit() {
     .await;
     assert_eq!(response.status, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn general_page_shows_setup_checklist() {
+    let fx = fixture();
+    // Bez přihlášení checklist vidět není (setup/login stránka).
+    let response = call(&fx.app, "GET", "/dashboard", &[], Body::empty()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(
+        !response.text().contains("Průvodce prvním spuštěním"),
+        "{}",
+        response.text()
+    );
+
+    let cookie = admin_cookie(&fx.app).await;
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard",
+        &[("cookie", &cookie)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let body = response.text();
+    assert!(body.contains("Průvodce prvním spuštěním"), "{body}");
+    // Admin účet po setupu splněný, SMTP/TSTO ve fixtuře ne.
+    assert!(
+        body.contains("✓ <strong>Admin účet vytvořen</strong>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("✗ <strong>SMTP / TSTO API nastaveno</strong>"),
+        "{body}"
+    );
+    assert!(body.contains("DLC složka existuje"), "{body}");
+    assert!(body.contains("Zálohy zapnuté"), "{body}");
+    assert!(body.contains("Autoupdate režim a kanál"), "{body}");
+    assert!(body.contains("Režim: check, kanál: stable"), "{body}");
+    // Žádná tajemství z konfigurace fixtury.
+    assert!(!body.contains(ADMIN_KEY), "{body}");
+    assert!(!body.contains("test-smtp-pass"), "{body}");
+}
+
+#[test]
+fn setup_checklist_all_done_and_undone() {
+    let dir = std::env::temp_dir().join(format!("gsr-checklist-{}", uuid::Uuid::new_v4()));
+    let dlc_dir = dir.join("dlc");
+    let backup_dir = dir.join("backups");
+    std::fs::create_dir_all(dlc_dir.join("sub")).unwrap();
+    std::fs::create_dir_all(&backup_dir).unwrap();
+    std::fs::write(dlc_dir.join("README.txt"), "readme").unwrap();
+    std::fs::write(dlc_dir.join("sub").join("file.dlc"), "data").unwrap();
+    // Metadata jedné proběhlé zálohy.
+    std::fs::write(
+        backup_dir.join("backup_test.json"),
+        r#"{"name":"backup_test","timestamp":1700000000000}"#,
+    )
+    .unwrap();
+
+    let config = Config {
+        data_directory: dir.join("data"),
+        dlc_directory: dlc_dir.clone(),
+        backup_directory: backup_dir.clone(),
+        use_smtp: true,
+        smtp_host: "smtp.example.test".to_owned(),
+        smtp_user: "server@example.test".to_owned(),
+        smtp_pass: "heslo".to_owned(),
+        ..Config::default()
+    };
+    let db = Database::open_in_memory().unwrap();
+    db.create_admin_account(ADMIN_EMAIL, "hash", 0).unwrap();
+    let state = AppState::new(config, db, Arc::new(SessionManager::default()));
+    let items = super::dashboard::setup_checklist(&state);
+    assert_eq!(items.len(), 5);
+    assert!(
+        items.iter().all(|item| item.done),
+        "{:?}",
+        items
+            .iter()
+            .map(|item| (item.label.as_str(), item.done, item.detail.as_str()))
+            .collect::<Vec<_>>()
+    );
+
+    // Výchozí konfigurace bez admin účtu: nesplněné položky
+    // (autoupdate check je splněný i ve výchozím stavu).
+    let config = Config {
+        data_directory: dir.join("data"),
+        dlc_directory: dir.join("neexistuje"),
+        backup_directory: dir.join("prazdne-zalohy"),
+        ..Config::default()
+    };
+    let state = AppState::new(
+        config,
+        Database::open_in_memory().unwrap(),
+        Arc::new(SessionManager::default()),
+    );
+    let items = super::dashboard::setup_checklist(&state);
+    let done: Vec<bool> = items.iter().map(|item| item.done).collect();
+    assert_eq!(done, vec![false, false, false, false, true]);
+    std::fs::remove_dir_all(dir).ok();
+}

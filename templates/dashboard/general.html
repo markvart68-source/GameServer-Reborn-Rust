@@ -2,6 +2,17 @@
 {% block title %}General{% endblock %}
 {% block content %}
 <h1>General</h1>
+{% if checklist_all_done %}
+<p class="dash-msg">✓ Průvodce prvním spuštěním: vše je nastavené.</p>
+{% else %}
+<h2>Průvodce prvním spuštěním</h2>
+<ul>
+{% for item in checklist %}
+  <li>{% if item.done %}✓{% else %}✗{% endif %} <strong>{{ item.label }}</strong> – {{ item.detail }}
+  {% if !item.done && !item.link.is_empty() %}<a href="{{ item.link }}">{{ item.link_label }}</a>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
 <div class="stats-grid">
   <div class="stat-card"><div class="stat-content">
     <div class="stat-label">Status</div><div class="stat-value" id="status-div">Loading…</div>

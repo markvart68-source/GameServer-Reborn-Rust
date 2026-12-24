@@ -146,6 +146,12 @@ pub struct Config {
     /// mnoho adres; vyšší než e-mailový limit kvůli sdíleným
     /// IP domácností/NAT). 0 = vypnuto.
     pub rate_limit_code_ip_per_10_minutes: u32,
+    /// Veřejná status stránka `/status` (+ `/status.json`):
+    /// online stav, počet hráčů, verze a uptime. Neobsahuje
+    /// žádná citlivá data. false = endpoint vrací 404.
+    pub status_page_enabled: bool,
+    /// Název serveru zobrazený na veřejné status stránce.
+    pub server_name: String,
 }
 
 impl Default for Config {
@@ -192,6 +198,8 @@ impl Default for Config {
             rate_limit_game_per_minute: 600,
             rate_limit_code_email_per_10_minutes: 5,
             rate_limit_code_ip_per_10_minutes: 20,
+            status_page_enabled: true,
+            server_name: "GameServer-Reborn".to_owned(),
         }
     }
 }
@@ -362,6 +370,12 @@ impl Config {
             self.rate_limit_code_ip_per_10_minutes =
                 parse_env("GSR_RATE_LIMIT_CODE_IP_PER_10_MINUTES", &v)?;
         }
+        if let Ok(v) = std::env::var("GSR_STATUS_PAGE_ENABLED") {
+            self.status_page_enabled = parse_env("GSR_STATUS_PAGE_ENABLED", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_SERVER_NAME") {
+            self.server_name = v;
+        }
         Ok(())
     }
 }
@@ -393,6 +407,8 @@ mod tests {
         assert_eq!(c.rate_limit_game_per_minute, 600);
         assert_eq!(c.rate_limit_code_email_per_10_minutes, 5);
         assert_eq!(c.rate_limit_code_ip_per_10_minutes, 20);
+        assert!(c.status_page_enabled);
+        assert_eq!(c.server_name, "GameServer-Reborn");
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 
