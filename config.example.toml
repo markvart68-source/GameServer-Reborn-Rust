@@ -1,3 +1,7 @@
+# EN: Project Eden – example configuration. Copy as config.toml and edit.
+# EN: Keys match the original config.json (setup.js) in snake_case; every
+# EN: value can be overridden by an environment variable (e.g. GSR_LISTEN_PORT,
+# EN: GSR_ADMIN_KEY); the port also via LISTEN_PORT.
 # Project Eden – ukázková konfigurace (původně GameServer-Reborn-Rust).
 # Zkopíruj jako config.toml a uprav. Klíče odpovídají config.json originálu
 # (setup.js), jen jsou v snake_case. Každou hodnotu lze přepsat proměnnou
@@ -15,6 +19,11 @@ proxy_port = 8080
 # adresu (https://<server>:8443/dashboard). Změna platí po
 # restartu; chybějící/neplatný certifikát = chyba při startu,
 # žádný tichý fallback na HTTP.
+# EN: Optional HTTPS (TLS): false (default) = HTTP only on listen_port, as the
+# EN: game client expects HTTP. true adds a second listener on https_port with
+# EN: the same routes; HTTP keeps running. Dashboard cookies then get the
+# EN: Secure flag – log in via the HTTPS address. Applies after restart; a
+# EN: missing/invalid certificate is a startup error, no silent HTTP fallback.
 https_enabled = false
 # Port HTTPS listeneru; musí se lišit od listen_port.
 https_port = 8443
@@ -23,6 +32,10 @@ https_port = 8443
 # Relativní cesty jsou vůči pracovnímu adresáři serveru.
 # Lze zadat i přes prostředí GSR_HTTPS_ENABLED / GSR_HTTPS_PORT /
 # GSR_HTTPS_CERT_PATH / GSR_HTTPS_KEY_PATH.
+# EN: Certificate chain and private key in PEM format (e.g. fullchain.pem +
+# EN: privkey.pem from Let's Encrypt, key without a passphrase). Relative paths
+# EN: are relative to the server working directory. Also settable via
+# EN: GSR_HTTPS_ENABLED / GSR_HTTPS_PORT / GSR_HTTPS_CERT_PATH / GSR_HTTPS_KEY_PATH.
 https_cert_path = "cert.pem"
 https_key_path = "key.pem"
 data_directory = "data"
@@ -36,15 +49,25 @@ starting_mid = "3042000000000000"
 # dashboardu se přihlašuje e-mailem a heslem (setup při prvním spuštění;
 # x-admin-key má práva plného admina, další účty s rolemi admin/moderator
 # přidává admin pozvánkou v sekci Zabezpečení).
+# EN: An empty admin_key is generated and saved to config.toml on first start.
+# EN: It is only for the x-admin-key API header (scripts, metrics); dashboard
+# EN: login uses e-mail + password (setup on first run; x-admin-key has full
+# EN: admin rights, more accounts with admin/moderator roles are added by an
+# EN: admin via invitation in the Security section).
 admin_key = ""
 # Nouzový reset účtů dashboardu: true při startu smaže VŠECHNY účty
 # (adminy i moderátory, e-mail/heslo/2FA) a dashboard znovu nabídne
 # setup prvního admina. Po resetu zase vypnout, jinak se účty smažou
 # při každém startu.
+# EN: Emergency reset of dashboard accounts: true deletes ALL accounts
+# EN: (admins and moderators, e-mail/password/2FA) at startup and the
+# EN: dashboard offers first-admin setup again. Turn it off after the reset,
+# EN: otherwise accounts are deleted on every start.
 admin_reset = false
 # Podpisový klíč id_token JWT. Výchozí hodnota (když klíč chybí) je veřejný
 # klíč z originálu, který očekává herní klient; změna může rozbít login.
 # jwt_secret = "..."
+# EN: Geo/age identity-proxy response (defaults as in the original).
 # Geo/age odpověď identity proxy (výchozí hodnoty jako originál).
 geo_country = "NO"
 geo_min_age_with_consent = "3"
@@ -54,6 +77,7 @@ use_tsto_api = false
 tsto_api_key = ""
 tsto_api_team = ""
 # Při smazání účtu poslat přes TSTO API wipeNotice e-mail.
+# EN: Send a wipeNotice e-mail via the TSTO API when an account is deleted.
 tsto_wipe_notice_enabled = true
 use_smtp = false
 smtp_host = "mail.example.com"
@@ -65,9 +89,12 @@ serve_dlcs_locally = true
 local_dlc_folder = "/dlc"
 dlc_directory = "dlc"
 # Volitelné: chybějící DLC soubory se stáhnou jen z této URL do dlc_directory.
+# EN: Optional: missing DLC files are downloaded only from this URL into
+# EN: dlc_directory.
 dlc_upstream_url = ""
 backup_directory = "backups"
 # Automatická záloha každých 6 h (0 = vypnuto), drží se posledních 10.
+# EN: Automatic backup every 6 h (0 = off), keeping the latest 10.
 backup_interval_ms = 21600000
 max_backups = 10
 # Zálohy mimo server: po vytvoření lokální zálohy (ruční,
@@ -79,22 +106,41 @@ max_backups = 10
 #   "webdav" = upload přes WebDAV (PUT + Basic auth)
 # SFTP se záměrně nepodporuje (nová těžká závislost + správa
 # host klíčů); WebDAV pokrývá běžné případy.
+# EN: Off-server backups: after a local backup is created (manual, automatic
+# EN: or pre-update), a copy of .zip + .json is uploaded asynchronously and
+# EN: best-effort to WebDAV (Nextcloud/ownCloud, Synology, Hetzner Storage Box
+# EN: etc.). Upload failure affects neither the local backup nor the server –
+# EN: just the log, audit log and the optional e-mail below.
+# EN:   "off"    = do not upload (default)
+# EN:   "webdav" = upload via WebDAV (PUT + Basic auth)
+# EN: SFTP is deliberately not supported (heavy dependency + host-key
+# EN: management); WebDAV covers the common cases.
 backup_remote_type = "off"
 # Základní WebDAV URL bez přihlašovacích údajů a bez query,
 # např. "https://cloud.example.com/remote.php/dav/files/user".
 # Důrazně doporučeno HTTPS – přes HTTP jde Basic auth otevřeně.
+# EN: Base WebDAV URL without credentials and without a query, e.g.
+# EN: "https://cloud.example.com/remote.php/dav/files/user". HTTPS is strongly
+# EN: recommended – over HTTP, Basic auth is sent in the clear.
 backup_remote_url = ""
 backup_remote_user = ""
 # Heslo/app password; v dashboardu se maskuje jako tajemství.
 # Lze zadat i přes prostředí GSR_BACKUP_REMOTE_PASSWORD, aby
 # nemuselo být v tomto souboru (ostatní klíče mají GSR_* také).
+# EN: Password/app password; masked as a secret in the dashboard. Can also be
+# EN: set via GSR_BACKUP_REMOTE_PASSWORD so it need not be in this file (other
+# EN: keys have GSR_* variables too).
 backup_remote_password = ""
 # Vzdálený adresář pod backup_remote_url (chybějící se zkusí
 # vytvořit přes MKCOL); prázdné = přímo do základní URL.
+# EN: Remote directory under backup_remote_url (created via MKCOL if missing);
+# EN: empty = directly into the base URL.
 backup_remote_directory = ""
 # Upozornění e-mailem při selhání zálohy (lokální i uploadu).
 # Prázdné = neposílat (výchozí); posílá se jen při zapnutém
 # SMTP (use_smtp výše).
+# EN: E-mail alert when a backup fails (local or upload). Empty = do not send
+# EN: (default); sent only when SMTP is enabled (use_smtp above).
 backup_alert_email = ""
 # /metrics jen pro admina (hlavička x-admin-key); false = veřejné jako originál.
 metrics_require_admin = true
@@ -104,6 +150,12 @@ metrics_require_admin = true
 #   "check" = jen upozornit v logu a dashboardu (výchozí)
 #   "auto"  = stáhnout, ověřit SHA256, zálohovat data, nahradit
 #             binárku a restartovat server
+# EN: Autoupdater: the new-version check on GitHub runs only once after server
+# EN: startup (not periodically while running).
+# EN:   "off"   = do not check
+# EN:   "check" = only warn in the log and dashboard (default)
+# EN:   "auto"  = download, verify SHA256, back up data, replace the binary and
+# EN:             restart the server
 auto_update = "check"
 # Kanál: "stable" = jen stabilní release, "alpha" = i pre-release.
 update_channel = "stable"
@@ -113,15 +165,24 @@ update_channel = "stable"
 # z jedné IP; výchozích 600 je vysoko nad běžným hraním, chrání
 # jen proti záplavě requestů. Dashboard, DLC stahování ani
 # /health se neomezují.
+# EN: Rate limiting (0 = off). Game API: max requests per minute from one IP;
+# EN: the default 600 is well above normal play and only guards against request
+# EN: floods. The dashboard, DLC downloads and /health are not limited.
 rate_limit_game_per_minute = 600
 # Odesílání ověřovacích kódů e-mailem (progreg/code a userdash
 # sendCode): max. kódů za 10 minut na jeden e-mail a na jednu IP.
 # Při překročení server vrací 429 s hlavičkou Retry-After.
+# EN: Sending verification codes by e-mail (progreg/code and userdash
+# EN: sendCode): max codes per 10 minutes per e-mail and per IP. Exceeding the
+# EN: limit returns 429 with a Retry-After header.
 rate_limit_code_email_per_10_minutes = 5
 rate_limit_code_ip_per_10_minutes = 20
 # Veřejná status stránka /status (JSON na /status.json nebo
 # /status?format=json): online stav, počet připojených hráčů,
 # verze a uptime, bez citlivých dat. false = endpoint vrací 404.
+# EN: Public status page /status (JSON at /status.json or /status?format=json):
+# EN: online state, connected player count, version and uptime, no sensitive
+# EN: data. false = the endpoint returns 404.
 status_page_enabled = true
 # Název serveru zobrazený na status stránce.
 server_name = "Project Eden"
@@ -131,19 +192,33 @@ server_name = "Project Eden"
 # „Na whitelist“). Zabanovaní hráči (Users → Ban, s důvodem)
 # se nepřihlásí nikdy a jejich session se při banu ukončí.
 # Změna platí po restartu.
+# EN: Whitelist mode: false (default) = every player can log in to the game as
+# EN: before. true = only players an admin added to the whitelist (dashboard
+# EN: Users, "Add to whitelist" button) can log in via connect. Banned players
+# EN: (Users → Ban, with a reason) can never log in and their session ends at
+# EN: the ban. Applies after restart.
 whitelist_enabled = false
 # Uvítací donuty novému hráči: přičtou se jednou při vytvoření
 # účtu (navíc ke starting_donuts), přes donuts.txt/.currency.
 # 0 = vypnuto (výchozí, chování jako dosud).
+# EN: Welcome donuts for a new player: added once at account creation (on top
+# EN: of starting_donuts) via donuts.txt/.currency. 0 = off (default).
 welcome_donuts = 0
 # Denní odměna: donuty za první přihlášení hráče v daný den
 # (UTC), do hry přes connect i do user dashboardu; opakované
 # přihlášení tentýž den nic nepřidá. Evidence je v tabulce
 # PlayerRewards v users.db. 0 = vypnuto (výchozí).
+# EN: Daily reward: donuts for a player's first login on a given day (UTC),
+# EN: to the game via connect and to the user dashboard; repeated logins the
+# EN: same day add nothing. Tracked in the PlayerRewards table in users.db.
+# EN: 0 = off (default).
 daily_reward_donuts = 0
 # Žebříček hráčů v user dashboardu (jen jméno + úroveň z land
 # dat, žádné e-maily ani MayhemId; bez landu/úrovně se hráč
 # zobrazí s úrovní 1). false = sekce i API bez dat.
+# EN: Player leaderboard in the user dashboard (name + level from land data
+# EN: only, no e-mails or MayhemIds; without land/level a player shows as
+# EN: level 1). false = section and API return no data.
 leaderboard_enabled = true
 # Avatary hráčů: hráč si v user dashboardu nahraje vlastní
 # obrázek (PNG/JPEG/WebP, max. 1 MB) do data/<mayhemId>/
@@ -152,6 +227,12 @@ leaderboard_enabled = true
 # (directions avatars.url, ClientConfig OriginAvatarsUrl)
 # na tento server místo EA Origin. false = upload i endpoint
 # vypnuté a adresy zůstanou původní Origin URL.
+# EN: Player avatars: a player uploads their own image (PNG/JPEG/WebP, max
+# EN: 1 MB) in the user dashboard to data/<mayhemId>/avatar.<ext>; the server
+# EN: serves it at GET /avatar/<mayhemId> and rewrites the avatar-service
+# EN: address for the game client (directions avatars.url, ClientConfig
+# EN: OriginAvatarsUrl) to this server instead of EA Origin. false = upload
+# EN: and endpoint disabled and the addresses stay at the original Origin URL.
 avatars_enabled = true
 # Discord Rich Presence (volitelné, výchozí vypnuto): server přes
 # lokální Discord IPC nastaví aktivitu v Discord klientovi běžícím
@@ -160,10 +241,19 @@ avatars_enabled = true
 # počtu hráčů). V Dockeru/na serveru bez Discordu nemá smysl.
 # Selhání (Discord neběží, špatné app ID) server nikdy neshodí
 # ani nezpomalí – jen se zaloguje a zkouší se to znovu.
+# EN: Discord Rich Presence (optional, off by default): via local Discord IPC
+# EN: the server sets an activity in the Discord client running on the same
+# EN: computer (details = text below, state = online player count + server
+# EN: version; updated every 30 s and when the player count changes). Pointless
+# EN: in Docker/on a server without Discord. Failure (Discord not running, bad
+# EN: app ID) never crashes or slows the server – it is only logged and retried.
 discord_presence_enabled = false
 # ID vlastní aplikace: na https://discord.com/developers/applications
 # vytvoř aplikaci (její název se v Discordu ukáže jako název
 # aktivity) a zkopíruj sem Application ID. Prázdné = nenastavovat.
+# EN: Your own application's ID: create an application at
+# EN: https://discord.com/developers/applications (its name shows in Discord as
+# EN: the activity name) and copy the Application ID here. Empty = do not set.
 discord_app_id = ""
 # Text aktivity; prázdný = výchozí text níže.
 discord_presence_text = "Hosting Project Eden TSTO server by Avariss"

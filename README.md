@@ -1,5 +1,7 @@
 # Project Eden
 
+**Čeština** | [English](README.en.md)
+
 Soukromý server pro The Simpsons™: Tapped Out v Rustu. Projekt se původně
 jmenoval **GameServer-Reborn-Rust** a je vlastní verzí projektu [StormFusions/GameServer-Reborn](https://github.com/StormFusions/GameServer-Reborn)
 (soukromý server pro The Simpsons™: Tapped Out) přepsaná do **Rustu bez Node.js**.
