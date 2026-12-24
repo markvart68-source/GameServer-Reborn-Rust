@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.0-alpha.11 — 2026-12-24
+
 - **Windows Firewall se nastaví sám**: při spuštění přes launcher
   i přímo `project-eden-server.exe` se zkontroluje příchozí TCP
   pravidlo „Project Eden (<port>)“ pro `listen_port` (a
