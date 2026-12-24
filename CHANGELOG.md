@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.8 — 2026-12-24
 
+- **Anglická verze README** (`README.en.md`) jako plné zrcadlo
+  českého README s přepínačem jazyků nahoře; anglické komentáře
+  přidané i do `config.example.toml` a `dlc/README.txt`.
 - **Discord aplikace je vestavěná v projektu**: ID oficiální
   aplikace Project Eden (1585536383026466908) i text aktivity
   „Hosting Project Eden TSTO server by Avariss“ jsou
