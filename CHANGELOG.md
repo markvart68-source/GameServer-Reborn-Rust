@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Živá konzole** v admin dashboardu (`/dashboard/console`):
+  živý stream log řádků přes SSE
+  (`GET /dashboard/api/console/stream`, jen přihlášený účet
+  dashboardu) z tracing layeru – při připojení posledních
+  500 řádků z ring bufferu, pak nové řádky v reálném čase.
+  Filtr podle úrovně (chyby / varování a chyby / info
+  a výše), hledání v textu, pauza s počtem čekajících
+  řádků, automatické posouvání (ruční odscrollování ho
+  vypne) a vymazání zobrazení jen v prohlížeči. Bez
+  příkazového vstupu. Čeština/angličtina a světlý/tmavý
+  režim jako zbytek dashboardu, mobilně responzivní.
+  Pomalý klient o řádky přijde a dostane hlášku
+  o vynechání – logování ani server nikdy neblokuje.
+
 ## v0.1.0-alpha.4 — 2026-12-24
 
 - **Přejmenování na Project Eden** (původně GameServer-Reborn-Rust):

@@ -1,0 +1,122 @@
+{% extends "dashboard/base.html" %}
+{% block title %}{{ ui.t.nav_console }}{% endblock %}
+{% block content %}
+<h1>{{ ui.t.nav_console }}</h1>
+<p>{{ ui.t.console_intro }}</p>
+<div class="dash-row">
+  <select id="console-level" onchange="applyFilter()">
+    <option value="all">{{ ui.t.console_level_all }}</option>
+    <option value="error">{{ ui.t.console_level_error }}</option>
+    <option value="warn">{{ ui.t.console_level_warn }}</option>
+    <option value="info">{{ ui.t.console_level_info }}</option>
+  </select>
+  <input type="search" id="console-search" placeholder="{{ ui.t.console_search_ph }}" oninput="applyFilter()" style="flex:1;min-width:10rem">
+  <label><input type="checkbox" id="console-autoscroll" checked> {{ ui.t.autoscroll }}</label>
+  <button id="console-pause" onclick="togglePause()">{{ ui.t.console_pause }}</button>
+  <button onclick="clearView()">{{ ui.t.console_clear_view }}</button>
+  <span class="dash-msg" id="console-status"></span>
+</div>
+<div id="console-view" class="console-view" role="log"></div>
+<style>
+  .console-view{background:var(--surface);border:1px solid var(--border);border-radius:var(--border-radius);
+    padding:.6rem .75rem;height:65vh;overflow:auto;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem;line-height:1.45}
+  .console-line{white-space:pre-wrap;word-break:break-word;padding:.08rem 0;color:var(--text)}
+  .console-line.level-error{color:var(--danger)}
+  .console-line.level-warn{color:var(--warning)}
+  .console-line.level-debug,.console-line.level-trace{color:var(--muted)}
+  .console-line.level-notice{color:var(--faint);font-style:italic}
+  @media (max-width:768px){.console-view{height:58vh;font-size:.8rem}}
+</style>
+{% endblock %}
+{% block scripts %}
+<script>
+const view = document.getElementById('console-view');
+const statusEl = document.getElementById('console-status');
+const pauseBtn = document.getElementById('console-pause');
+const MAX_LINES = 1000;
+let lines = [];        // {level, text} zobrazené + skryté filtrem
+let pending = [];      // řádky přijaté během pauzy
+let paused = false;
+const LEVELS = {error:0, warn:1, info:2, debug:3, trace:4, notice:2};
+
+function matches(line){
+  const min = document.getElementById('console-level').value;
+  if (min !== 'all' && (LEVELS[line.level] ?? 2) > LEVELS[min]) return false;
+  const q = document.getElementById('console-search').value.trim().toLowerCase();
+  if (q && !line.text.toLowerCase().includes(q)) return false;
+  return true;
+}
+function renderLine(line){
+  const div = document.createElement('div');
+  div.className = 'console-line level-' + line.level;
+  div.textContent = line.text;
+  div.style.display = matches(line) ? '' : 'none';
+  return div;
+}
+function scrollToBottom(){
+  if (document.getElementById('console-autoscroll').checked) {
+    view.scrollTop = view.scrollHeight;
+  }
+}
+function appendLine(line){
+  lines.push(line);
+  view.appendChild(renderLine(line));
+  while (lines.length > MAX_LINES) {
+    lines.shift();
+    view.removeChild(view.firstChild);
+  }
+  scrollToBottom();
+}
+function applyFilter(){
+  view.textContent = '';
+  for (const line of lines) view.appendChild(renderLine(line));
+  scrollToBottom();
+}
+function togglePause(){
+  paused = !paused;
+  if (!paused) {
+    const queued = pending; pending = [];
+    for (const line of queued) appendLine(line);
+  }
+  updatePauseBtn();
+}
+function updatePauseBtn(){
+  pauseBtn.textContent = paused
+    ? '{{ ui.t.console_resume }}' + (pending.length ? ' (' + pending.length + ')' : '')
+    : '{{ ui.t.console_pause }}';
+}
+function clearView(){
+  // Jen zobrazení v prohlížeči; log soubor ani server se nemění.
+  lines = []; pending = [];
+  view.textContent = '';
+  updatePauseBtn();
+}
+// Ruční odscrollování nahoru autoscroll vypne, návrat dolů zapne.
+view.addEventListener('scroll', () => {
+  const nearBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+  document.getElementById('console-autoscroll').checked = nearBottom;
+});
+
+const source = new EventSource('/dashboard/api/console/stream');
+source.onopen = () => { statusEl.textContent = '{{ ui.t.console_connected }}'; };
+source.onerror = () => { statusEl.textContent = '{{ ui.t.console_reconnecting }}'; };
+source.onmessage = (e) => {
+  let line;
+  try { line = JSON.parse(e.data); } catch (_) { return; }
+  if (paused) {
+    pending.push(line);
+    if (pending.length > MAX_LINES) pending.splice(0, pending.length - MAX_LINES);
+    updatePauseBtn();
+  } else {
+    appendLine(line);
+  }
+};
+source.addEventListener('lagged', (e) => {
+  let dropped = '';
+  try { dropped = JSON.parse(e.data).dropped; } catch (_) {}
+  appendLine({level:'notice', text:'— {{ ui.t.console_dropped }} ' + dropped + ' —'});
+});
+statusEl.textContent = '{{ ui.t.console_waiting }}';
+</script>
+{% endblock %}

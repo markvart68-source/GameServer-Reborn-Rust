@@ -104,8 +104,9 @@ Server standardně naslouchá na portu 4242:
   hlavička `x-admin-key`; `metrics_require_admin = false` vrací
   veřejné chování originálu)
 - Admin dashboard na `/dashboard` (přehled, event, uživatelé,
-  hráči, uložená města, zálohy, konfigurace, logy, zabezpečení,
-  audit log, hromadné akce, přihlášení, statistiky) a jeho JSON
+  hráči, uložená města, zálohy, konfigurace, logy, živá konzole,
+  zabezpečení, audit log, hromadné akce, přihlášení, statistiky)
+  a jeho JSON
   API pod `/dashboard/api/...`; přihlášení e-mailem a heslem,
   volitelně s dvoufázovým ověřením (TOTP). Dashboard umí
   češtinu (výchozí) i angličtinu a světlý/tmavý režim
@@ -128,6 +129,18 @@ v pracovním adresáři (dashboard z něj čte logy) s rotací po
 `GSR_LOG_FILE` (prázdná = vypnuto), `GSR_LOG_MAX_BYTES`
 a `GSR_LOG_KEEP`. Při startu se předchozí `latest.log` přesune
 na `.1` (originál ho mazal).
+
+**Živá konzole** v admin dashboardu (`/dashboard/console`,
+přihlášený účet libovolné role) ukazuje tentýž výstup
+v reálném čase přes SSE (`GET /dashboard/api/console/stream`):
+při připojení posledních 500 řádků z ring bufferu v paměti,
+pak nové řádky hned, jak vzniknou. Umí filtr podle úrovně
+(chyby / varování a chyby / info a výše), hledání v textu,
+pauzu, automatické posouvání a vymazání zobrazení (jen
+v prohlížeči, log soubor se nemění). Příkazový vstup nemá –
+akce serveru jsou tlačítka v dashboardu. Pomalý klient
+o řádky přijde (konzole mu to ohlásí), logování ani server
+na nikoho nečekají.
 
 ## Donuty (donuts.txt)
 

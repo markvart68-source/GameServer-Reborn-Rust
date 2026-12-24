@@ -73,6 +73,9 @@ pub struct AppState {
     pub maintenance: Arc<tokio::sync::RwLock<()>>,
     /// Stav autoupdateru pro dashboard (dostupná verze, chyby).
     pub updater: crate::updater::SharedUpdater,
+    /// Živá konzole dashboardu: ring buffer log řádků +
+    /// broadcast pro SSE stream (viz [`crate::logging`]).
+    pub console: Arc<crate::logging::ConsoleHub>,
 }
 
 impl AppState {
@@ -111,6 +114,7 @@ impl AppState {
             backups,
             file_cache: Arc::new(JsonCache::default()),
             maintenance: Arc::new(tokio::sync::RwLock::new(())),
+            console: crate::logging::console_hub(),
         };
         // Naplánovaný event v okně se zapne hned při startu
         // (plány jsou v databázi, přežijí restart).

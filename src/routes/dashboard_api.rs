@@ -1570,6 +1570,61 @@ async fn logs_stream(State(state): State<AppState>, headers: HeaderMap) -> Respo
         .into_response()
 }
 
+/// SSE stream živé konzole (`/dashboard/console`): nejdřív
+/// snapshot ring bufferu (posledních 500 řádků), pak nové
+/// řádky z tracing layeru v reálném čase (viz
+/// [`crate::logging::ConsoleHub`]). Každý řádek je JSON
+/// `{seq, level, text}`; pomalý klient dostane událost
+/// `lagged` s počtem vynechaných řádků a stream pokračuje –
+/// logování na nikoho nečeká. Jen přihlášený účet
+/// dashboardu (admin i moderátor, jako stránka Logů),
+/// nebo `x-admin-key`.
+async fn console_stream(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let (snapshot, mut rx) = state.console.subscribe();
+    let (tx, stream_rx) = tokio::sync::mpsc::channel(64);
+    tokio::spawn(async move {
+        let retry = axum::response::sse::Event::default().retry(std::time::Duration::from_secs(2));
+        if tx.send(Ok(retry)).await.is_err() {
+            return;
+        }
+        for line in snapshot {
+            let event = axum::response::sse::Event::default().data(json!(line).to_string());
+            if tx.send(Ok(event)).await.is_err() {
+                return;
+            }
+        }
+        loop {
+            match rx.recv().await {
+                Ok(line) => {
+                    let event = axum::response::sse::Event::default().data(json!(line).to_string());
+                    if tx.send(Ok(event)).await.is_err() {
+                        return;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                    let event = axum::response::sse::Event::default()
+                        .event("lagged")
+                        .data(json!({ "dropped": dropped }).to_string());
+                    if tx.send(Ok(event)).await.is_err() {
+                        return;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
+    axum::response::sse::Sse::new(LogStream { rx: stream_rx })
+        .keep_alive(
+            axum::response::sse::KeepAlive::new()
+                .interval(std::time::Duration::from_secs(15))
+                .text("keep-alive"),
+        )
+        .into_response()
+}
+
 async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let actor = match require_full_admin(&state, &headers) {
         Ok(actor) => actor,
@@ -2297,6 +2352,7 @@ pub fn router() -> Router<AppState> {
         .route("/savefiles/delete", post(savefiles_delete))
         .route("/logs", get(logs_get))
         .route("/logs/stream", get(logs_stream))
+        .route("/console/stream", get(console_stream))
         .route("/logs/clear", post(logs_clear))
         .route("/config/get", get(config_get))
         .route("/config/update", post(config_update))

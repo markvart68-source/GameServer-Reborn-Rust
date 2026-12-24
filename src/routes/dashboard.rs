@@ -361,6 +361,12 @@ struct LogsPage {
 }
 
 #[derive(Template)]
+#[template(path = "dashboard/console.html")]
+struct ConsolePage {
+    ui: Ui,
+}
+
+#[derive(Template)]
 #[template(path = "dashboard/security.html")]
 struct SecurityPage {
     ui: Ui,
@@ -456,6 +462,7 @@ page_handler!(players, PlayersPage);
 page_handler!(savefiles, SavefilesPage);
 page_handler!(backups, BackupsPage);
 page_handler!(logs, LogsPage);
+page_handler!(console_page, ConsolePage);
 page_handler!(security_page, SecurityPage);
 page_handler!(audit_page, AuditPage);
 
@@ -1859,6 +1866,7 @@ pub fn router() -> Router<AppState> {
         .route("/backups", get(backups))
         .route("/config", get(config_page))
         .route("/logs", get(logs))
+        .route("/console", get(console_page))
         .route("/security", get(security_page))
         .route("/audit", get(audit_page))
         .route("/bulk", get(bulk_page))

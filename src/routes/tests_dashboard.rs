@@ -362,6 +362,7 @@ async fn admin_login_session_and_logout() {
         ("/dashboard/backups", "<h1>Zálohy</h1>"),
         ("/dashboard/config", "<h1>Konfigurace</h1>"),
         ("/dashboard/logs", "<h1>Logy</h1>"),
+        ("/dashboard/console", "<h1>Konzole</h1>"),
         ("/dashboard/security", "<h1>Zabezpečení</h1>"),
     ] {
         let response = call(
@@ -1971,4 +1972,109 @@ async fn https_enabled_marks_dashboard_cookies_secure() {
         "{}",
         response.set_cookie()
     );
+}
+
+/// Živá konzole: stránka jen pro přihlášené, SSE stream
+/// doručí snapshot ring bufferu i nové řádky, bez auth 401.
+#[tokio::test]
+async fn live_console_page_and_sse_stream() {
+    use futures_core::Stream;
+
+    let fx = fixture();
+    let marker = format!("console-marker-{}", uuid::Uuid::new_v4());
+    fx.state.console.publish("info", format!("start {marker}"));
+
+    // Bez přihlášení stránka nabídne setup/login, stream 401.
+    let response = call(&fx.app, "GET", "/dashboard/console", &[], Body::empty()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(
+        !response.text().contains("console-view"),
+        "{}",
+        response.text()
+    );
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/console/stream",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+
+    // Po přihlášení stránka konzole s ovládáním (cs výchozí).
+    let cookie = admin_cookie(&fx.app).await;
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/console",
+        &[("cookie", cookie.as_str())],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let page = response.text();
+    assert!(page.contains("<h1>Konzole</h1>"), "{page}");
+    assert!(page.contains("console-view"), "{page}");
+    assert!(page.contains("/dashboard/api/console/stream"), "{page}");
+    assert!(page.contains("Vymazat zobrazení"), "{page}");
+
+    // Anglická varianta přes cookie dash_lang.
+    let en_cookie = format!("{cookie}; dash_lang=en");
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/console",
+        &[("cookie", en_cookie.as_str())],
+        Body::empty(),
+    )
+    .await;
+    assert!(response.text().contains("<h1>Console</h1>"));
+
+    // SSE: snapshot obsahuje marker, po připojení chodí živé řádky.
+    let request = Request::builder()
+        .method("GET")
+        .uri("/dashboard/api/console/stream")
+        .header("cookie", cookie.as_str())
+        .body(Body::empty())
+        .unwrap();
+    let response = fx.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream")),
+        "{:?}",
+        response.headers()
+    );
+    let mut stream = std::pin::pin!(response.into_body().into_data_stream());
+    let live_marker = format!("live-{marker}");
+    let hub = Arc::clone(&fx.state.console);
+    let publisher = tokio::spawn(async move {
+        // Publikuj opakovaně, dokud test stream nezavře –
+        // první živý řádek může přijít dřív, než se odběr
+        // stihne zaregistrovat (snapshot marker ale chodí vždy).
+        for _ in 0..50 {
+            hub.publish("warn", format!("živě {live_marker}"));
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    });
+    let mut received = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !(received.contains(&marker) && received.contains(&format!("live-{marker}"))) {
+        let chunk = tokio::time::timeout_at(
+            deadline,
+            std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)),
+        )
+        .await
+        .expect("SSE stream nedoručil řádky včas")
+        .expect("SSE stream skončil předčasně")
+        .expect("chyba čtení SSE streamu");
+        received.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    publisher.abort();
+    assert!(received.contains("\"level\":\"info\""), "{received}");
+    assert!(received.contains("\"level\":\"warn\""), "{received}");
 }
