@@ -43,8 +43,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p package/configs package/directions package/dlc package/data package/deploy
-          cp target/release/project-eden package/
-          chmod +x package/project-eden
+          cp target/release/project-eden-server package/
+          chmod +x package/project-eden-server
           cp start-ubuntu.sh setup-ubuntu.sh package/
           chmod +x package/start-ubuntu.sh package/setup-ubuntu.sh
           cp deploy/project-eden.service package/deploy/
@@ -88,7 +88,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force package/configs, package/directions, package/dlc, package/data | Out-Null
           Copy-Item launcher/target/release/Project-Eden.exe package/
-          Copy-Item target/release/project-eden.exe package/
+          Copy-Item target/release/project-eden-server.exe package/
           Copy-Item start-windows.bat package/
           Copy-Item -Recurse configs/* package/configs/
           Copy-Item -Recurse directions/* package/directions/
