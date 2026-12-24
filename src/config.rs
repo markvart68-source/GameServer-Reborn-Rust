@@ -129,10 +129,6 @@ pub struct Config {
     /// Kanál aktualizací: "stable" (jen stabilní) nebo
     /// "alpha" (včetně pre-release).
     pub update_channel: UpdateChannel,
-    /// GitHub token pro soukromý repozitář (čtení releasů).
-    /// Lze zadat i přes GSR_GITHUB_TOKEN; nikdy se neloguje
-    /// a v dashboardu se maskuje jako ostatní tajemství.
-    pub github_token: String,
 }
 
 impl Default for Config {
@@ -175,7 +171,6 @@ impl Default for Config {
             metrics_require_admin: true,
             auto_update: AutoUpdateMode::Check,
             update_channel: UpdateChannel::Stable,
-            github_token: String::new(),
         }
     }
 }
@@ -331,9 +326,6 @@ impl Config {
         }
         if let Ok(v) = std::env::var("GSR_UPDATE_CHANNEL") {
             self.update_channel = parse_env("GSR_UPDATE_CHANNEL", &v)?;
-        }
-        if let Ok(v) = std::env::var("GSR_GITHUB_TOKEN") {
-            self.github_token = v;
         }
         Ok(())
     }

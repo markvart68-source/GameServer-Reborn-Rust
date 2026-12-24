@@ -744,13 +744,7 @@ async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Respon
 
 // --- Config ---
 
-const SECRET_CONFIG_FIELDS: [&str; 5] = [
-    "admin_key",
-    "jwt_secret",
-    "tsto_api_key",
-    "smtp_pass",
-    "github_token",
-];
+const SECRET_CONFIG_FIELDS: [&str; 4] = ["admin_key", "jwt_secret", "tsto_api_key", "smtp_pass"];
 
 async fn config_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !is_admin(&state, &headers) {

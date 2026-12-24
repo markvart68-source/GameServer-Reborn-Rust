@@ -5,8 +5,8 @@
 - Autoupdater: kontrola nové verze na GitHubu jednou po spuštění
   serveru (ne periodicky). Režimy `auto_update = "off" | "check" |
   "auto"` (výchozí `check` – jen upozornění v logu a dashboardu),
-  kanály `update_channel = "stable" | "alpha"`, pro soukromý
-  repozitář `github_token` / `GSR_GITHUB_TOKEN`. Režim `auto`
+  kanály `update_channel = "stable" | "alpha"`. Repozitář je
+  veřejný, takže žádný GitHub token není potřeba. Režim `auto`
   stáhne balíček, ověří SHA256, zálohuje data, nahradí binárku
   a restartuje server; v Dockeru se chová jako `check`.
   Ruční kontrola a aktualizace v admin dashboardu (General).

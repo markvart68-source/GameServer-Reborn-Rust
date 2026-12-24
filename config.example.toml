@@ -52,8 +52,5 @@ metrics_require_admin = true
 auto_update = "check"
 # Kanál: "stable" = jen stabilní release, "alpha" = i pre-release.
 update_channel = "stable"
-# Repozitář s aktualizacemi je pevně daný v kódu a nejde změnit.
-# Pro soukromý repozitář je potřeba GitHub token s právem číst
-# releasy (fine-grained PAT, Contents: read). Lze zadat i přes
-# proměnnou prostředí GSR_GITHUB_TOKEN.
-github_token = ""
+# Repozitář s aktualizacemi je veřejný a pevně daný v kódu,
+# nejde změnit a žádný GitHub token není potřeba.

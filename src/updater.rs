@@ -9,8 +9,8 @@
 //!   (aktualizace patří do nového image).
 //!
 //! Kanál (`update_channel`): `stable` bere jen stabilní release,
-//! `alpha` i pre-release. Pro soukromý repozitář je potřeba
-//! `github_token` (nebo `GSR_GITHUB_TOKEN`); token se nikdy neloguje.
+//! `alpha` i pre-release. Repozitář je veřejný, takže se stahuje
+//! bez autentizace a žádný GitHub token není potřeba.
 //!
 //! Chyby aktualizace server nikdy neshodí – jen se zalogují a uloží
 //! do stavu pro dashboard.
@@ -133,7 +133,7 @@ fn cmp_prerelease(a: &[String], b: &[String]) -> Ordering {
 pub struct GithubAsset {
     pub name: String,
     /// API URL assetu; se `Accept: application/octet-stream` vrací obsah
-    /// i pro soukromý repozitář (browser_download_url by vyžadovala session).
+    /// souboru (veřejný repozitář, bez autentizace).
     pub url: String,
     #[serde(default)]
     pub size: u64,
@@ -388,7 +388,7 @@ pub enum UpdateError {
     Other(String),
 }
 
-fn github_client(config: &Config) -> Result<reqwest::Client, UpdateError> {
+fn github_client() -> Result<reqwest::Client, UpdateError> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         reqwest::header::ACCEPT,
@@ -398,13 +398,6 @@ fn github_client(config: &Config) -> Result<reqwest::Client, UpdateError> {
         "X-GitHub-Api-Version",
         "2022-11-28".parse().expect("hlavička"),
     );
-    if !config.github_token.is_empty() {
-        let value = format!("Bearer {}", config.github_token);
-        let mut header = reqwest::header::HeaderValue::from_str(&value)
-            .map_err(|_| UpdateError::Other("neplatný github_token".to_owned()))?;
-        header.set_sensitive(true);
-        headers.insert(reqwest::header::AUTHORIZATION, header);
-    }
     Ok(reqwest::Client::builder()
         .user_agent(format!("gameserver-reborn/{CURRENT_VERSION}"))
         .default_headers(headers)
@@ -413,15 +406,13 @@ fn github_client(config: &Config) -> Result<reqwest::Client, UpdateError> {
 }
 
 /// Stáhne seznam releasů z GitHub API.
-pub async fn fetch_releases(config: &Config) -> Result<Vec<GithubRelease>, UpdateError> {
+pub async fn fetch_releases() -> Result<Vec<GithubRelease>, UpdateError> {
     let url = format!("https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=20");
-    let response = github_client(config)?.get(&url).send().await?;
+    let response = github_client()?.get(&url).send().await?;
     let status = response.status();
     if !status.is_success() {
-        let hint = if status.as_u16() == 404 && config.github_token.is_empty() {
-            " (soukromý repozitář? nastav github_token)"
-        } else if status.as_u16() == 401 || status.as_u16() == 403 {
-            " (zkontroluj github_token a jeho oprávnění)"
+        let hint = if status.as_u16() == 403 {
+            " (pravděpodobně limit GitHub API pro neautentizované požadavky)"
         } else {
             ""
         };
@@ -450,7 +441,7 @@ pub async fn check(state: &AppState, install_if_auto: bool) {
 
 async fn check_inner(state: &AppState, install_if_auto: bool) -> Result<(), UpdateError> {
     let config = &state.config;
-    let releases = fetch_releases(config).await?;
+    let releases = fetch_releases().await?;
     let current = Version::parse(CURRENT_VERSION)
         .ok_or_else(|| UpdateError::Other("neplatná vlastní verze".to_owned()))?;
     let available = select_update(&releases, config.update_channel, &current, package_suffix());
@@ -504,7 +495,7 @@ pub async fn install_latest(state: &AppState) {
         return;
     }
     let result = async {
-        let releases = fetch_releases(&state.config).await?;
+        let releases = fetch_releases().await?;
         let current = Version::parse(CURRENT_VERSION)
             .ok_or_else(|| UpdateError::Other("neplatná vlastní verze".to_owned()))?;
         let update = select_update(
@@ -532,9 +523,8 @@ pub async fn install_latest(state: &AppState) {
 
 /// Stažení + ověření + záloha + nahrazení binárky + restart.
 async fn install(state: &AppState, update: &AvailableUpdate) -> Result<(), UpdateError> {
-    let config = &state.config;
     tracing::info!(version = %update.version, asset = %update.asset_name, "stahuji aktualizaci");
-    let client = github_client(config)?;
+    let client = github_client()?;
     let package = download_asset(&client, &update.asset_url).await?;
 
     // Ověření SHA256 proti SHA256SUMS.txt z téhož release.

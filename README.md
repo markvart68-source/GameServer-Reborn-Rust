@@ -373,7 +373,6 @@ Nastavení v `config.toml`:
 ```toml
 auto_update = "check"      # "off" | "check" | "auto"
 update_channel = "stable"  # "stable" | "alpha"
-github_token = ""          # jen pro soukromý repozitář
 ```
 
 - **`check`** (výchozí) – na novou verzi jen upozorní v logu
@@ -393,12 +392,8 @@ github_token = ""          # jen pro soukromý repozitář
 - Aktualizace se stahují vždy jen z oficiálního repozitáře
   `markvart68-source/GameServer-Reborn-Rust`, který je pevně
   zadrátovaný v kódu a v konfiguraci nejde změnit.
-- Repozitář je zatím **soukromý**, takže bez tokenu GitHub API
-  releasy nevrátí. Vytvoř fine-grained personal access token
-  s právem číst tento repozitář (Contents: read-only) a vlož ho
-  do `github_token`, nebo ho předej přes proměnnou prostředí
-  `GSR_GITHUB_TOKEN` (vhodnější, token pak není v souboru).
-  Token se nikdy neloguje a v dashboardu se maskuje.
+- Repozitář je **veřejný**, takže aktualizace fungují bez
+  jakéhokoli GitHub tokenu – uživatel nic nenastavuje.
 - V **Dockeru** se binárka neaktualizuje (režim `auto` se chová
   jako `check`) – aktualizace patří do nového image:
   `git pull && docker compose up -d --build`.
