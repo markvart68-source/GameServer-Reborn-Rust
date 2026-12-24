@@ -1,11 +1,11 @@
 {% extends "dashboard/base.html" %}
-{% block title %}General{% endblock %}
+{% block title %}{{ ui.t.nav_general }}{% endblock %}
 {% block content %}
-<h1>General</h1>
+<h1>{{ ui.t.nav_general }}</h1>
 {% if checklist_all_done %}
-<p class="dash-msg">✓ Průvodce prvním spuštěním: vše je nastavené.</p>
+<p class="dash-msg">{{ ui.t.checklist_done }}</p>
 {% else %}
-<h2>Průvodce prvním spuštěním</h2>
+<h2>{{ ui.t.checklist_title }}</h2>
 <ul>
 {% for item in checklist %}
   <li>{% if item.done %}✓{% else %}✗{% endif %} <strong>{{ item.label }}</strong> – {{ item.detail }}
@@ -15,39 +15,39 @@
 {% endif %}
 <div class="stats-grid">
   <div class="stat-card"><div class="stat-content">
-    <div class="stat-label">Status</div><div class="stat-value" id="status-div">Loading…</div>
+    <div class="stat-label">{{ ui.t.status }}</div><div class="stat-value" id="status-div">{{ ui.t.loading }}</div>
   </div></div>
   <div class="stat-card"><div class="stat-content">
-    <div class="stat-label">Uptime (s)</div><div class="stat-value" id="uptime-div">Loading…</div>
+    <div class="stat-label">{{ ui.t.uptime }}</div><div class="stat-value" id="uptime-div">{{ ui.t.loading }}</div>
   </div></div>
   <div class="stat-card"><div class="stat-content">
-    <div class="stat-label">Connected users</div><div class="stat-value" id="connected-div">Loading…</div>
+    <div class="stat-label">{{ ui.t.connected_users }}</div><div class="stat-value" id="connected-div">{{ ui.t.loading }}</div>
   </div></div>
 </div>
 <div class="dash-row">
-  <button onclick="setRunning(true)">Start server</button>
-  <button onclick="setRunning(false)">Stop server</button>
+  <button onclick="setRunning(true)">{{ ui.t.start_server }}</button>
+  <button onclick="setRunning(false)">{{ ui.t.stop_server }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
-<h2>Aktualizace</h2>
+<h2>{{ ui.t.updates }}</h2>
 <div class="stats-grid">
   <div class="stat-card"><div class="stat-content">
-    <div class="stat-label">Verze</div><div class="stat-value" id="version-div">Loading…</div>
+    <div class="stat-label">{{ ui.t.version }}</div><div class="stat-value" id="version-div">{{ ui.t.loading }}</div>
   </div></div>
   <div class="stat-card"><div class="stat-content">
-    <div class="stat-label">Dostupná verze</div><div class="stat-value" id="available-div">–</div>
+    <div class="stat-label">{{ ui.t.available_version }}</div><div class="stat-value" id="available-div">–</div>
   </div></div>
   <div class="stat-card"><div class="stat-content">
-    <div class="stat-label">Režim / kanál</div><div class="stat-value" id="mode-div">–</div>
+    <div class="stat-label">{{ ui.t.mode_channel }}</div><div class="stat-value" id="mode-div">–</div>
   </div></div>
 </div>
 <div class="dash-row">
-  <button onclick="checkTsto()">Ověřit TSTO klíč</button>
+  <button onclick="checkTsto()">{{ ui.t.verify_tsto }}</button>
   <span class="dash-msg" id="tsto-msg"></span>
 </div>
 <div class="dash-row">
-  <button onclick="checkUpdates()">Zkontrolovat aktualizace</button>
-  <button id="apply-btn" onclick="applyUpdate()" disabled>Aktualizovat nyní</button>
+  <button onclick="checkUpdates()">{{ ui.t.check_updates }}</button>
+  <button id="apply-btn" onclick="applyUpdate()" disabled>{{ ui.t.update_now }}</button>
   <span class="dash-msg" id="update-msg"></span>
 </div>
 {% endblock %}

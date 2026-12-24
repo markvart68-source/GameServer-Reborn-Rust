@@ -1,38 +1,35 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Event{% endblock %}
+{% block title %}{{ ui.t.nav_event }}{% endblock %}
 {% block content %}
-<h1>Event</h1>
-<p>Current lobby time: <strong id="current">Loading…</strong> <span id="current-name"></span></p>
+<h1>{{ ui.t.nav_event }}</h1>
+<p>{{ ui.t.event_current }} <strong id="current">{{ ui.t.loading }}</strong> <span id="current-name"></span></p>
 <p id="override-note"></p>
-<h2>Ruční nastavení</h2>
+<h2>{{ ui.t.manual_settings }}</h2>
 <div class="dash-row">
-  <label for="lobbytime">Event</label>
+  <label for="lobbytime">{{ ui.t.nav_event }}</label>
   <select id="lobbytime" name="lobbytime"></select>
-  <button onclick="setEvent()">Set event</button>
-  <button onclick="setTimestamp(0)">Current time (no event)</button>
+  <button onclick="setEvent()">{{ ui.t.set_event }}</button>
+  <button onclick="setTimestamp(0)">{{ ui.t.current_time_no_event }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
-<h2>Plánování eventů od–do</h2>
-<p>Naplánovaný event se v zadaném okně zapne automaticky a po
-skončení se obnoví ručně nastavený čas. Aktivní plán má přednost
-před ručním nastavením. Časy se zadávají v místním čase prohlížeče.
-Při překrývání plánů vyhrává ten s nejpozdějším začátkem.</p>
+<h2>{{ ui.t.schedule_title }}</h2>
+<p>{{ ui.t.schedule_intro }}</p>
 <div class="dash-row">
   <label for="sched-event">Event</label>
   <select id="sched-event"></select>
-  <input id="sched-name" type="text" maxlength="100" placeholder="Název plánu (volitelný)">
+  <input id="sched-name" type="text" maxlength="100" placeholder="{{ ui.t.schedule_name_ph }}">
 </div>
 <div class="dash-row">
-  <label for="sched-start">Od</label>
+  <label for="sched-start">{{ ui.t.from }}</label>
   <input id="sched-start" type="datetime-local">
-  <label for="sched-end">Do</label>
+  <label for="sched-end">{{ ui.t.to }}</label>
   <input id="sched-end" type="datetime-local">
-  <button onclick="createSchedule()">Naplánovat</button>
+  <button onclick="createSchedule()">{{ ui.t.schedule_btn }}</button>
   <span class="dash-msg" id="sched-msg"></span>
 </div>
 <table class="dash-table">
-  <thead><tr><th>Plán</th><th>Event</th><th>Od</th><th>Do</th><th>Stav</th><th>Akce</th></tr></thead>
-  <tbody id="sched-rows"><tr><td colspan="6">Načítám…</td></tr></tbody>
+  <thead><tr><th>{{ ui.t.col_plan }}</th><th>{{ ui.t.nav_event }}</th><th>{{ ui.t.from }}</th><th>{{ ui.t.to }}</th><th>{{ ui.t.col_state }}</th><th>{{ ui.t.col_action }}</th></tr></thead>
+  <tbody id="sched-rows"><tr><td colspan="6">{{ ui.t.loading }}</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}

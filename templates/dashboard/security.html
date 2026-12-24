@@ -1,55 +1,53 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Zabezpečení{% endblock %}
+{% block title %}{{ ui.t.nav_security }}{% endblock %}
 {% block content %}
-<h1>Zabezpečení</h1>
-<p>Admin účet: <strong id="email-div">Loading…</strong></p>
-<p>Dvoufázové ověření (2FA): <strong id="totp-div">Loading…</strong>
-   · zbývající záložní kódy: <strong id="recovery-div">–</strong></p>
+<h1>{{ ui.t.nav_security }}</h1>
+<p>{{ ui.t.admin_account }} <strong id="email-div">{{ ui.t.loading }}</strong></p>
+<p>{{ ui.t.two_factor }} <strong id="totp-div">{{ ui.t.loading }}</strong>
+   · {{ ui.t.recovery_remaining }} <strong id="recovery-div">–</strong></p>
 
-<h2>Změna hesla</h2>
+<h2>{{ ui.t.change_password_title }}</h2>
 <div class="dash-row">
-  <input type="password" id="current-password" placeholder="Současné heslo" autocomplete="current-password">
-  <input type="password" id="new-password" placeholder="Nové heslo (aspoň 10 znaků)" autocomplete="new-password">
-  <button onclick="changePassword()">Změnit heslo</button>
+  <input type="password" id="current-password" placeholder="{{ ui.t.current_password_ph }}" autocomplete="current-password">
+  <input type="password" id="new-password" placeholder="{{ ui.t.new_password_ph }}" autocomplete="new-password">
+  <button onclick="changePassword()">{{ ui.t.change_password_btn }}</button>
   <span class="dash-msg" id="password-msg"></span>
 </div>
 
-<h2>Dvoufázové ověření (TOTP)</h2>
+<h2>{{ ui.t.totp_title }}</h2>
 <div id="totp-enable-box">
   <div class="dash-row">
-    <button onclick="enableTotp()">Zapnout 2FA</button>
+    <button onclick="enableTotp()">{{ ui.t.enable_2fa }}</button>
     <span class="dash-msg" id="totp-msg"></span>
   </div>
   <div id="totp-setup" hidden>
-    <p>Naskenujte QR kód autentizační aplikací (Google Authenticator apod.),
-       nebo zadejte secret ručně:</p>
+    <p>{{ ui.t.totp_scan }}</p>
     <div id="qr-box"></div>
-    <p>Secret: <code id="secret-div"></code></p>
+    <p>{{ ui.t.secret_manual }} <code id="secret-div"></code></p>
     <p><small id="uri-div"></small></p>
     <div class="dash-row">
-      <input type="text" id="confirm-code" placeholder="6místný kód z aplikace" autocomplete="one-time-code" inputmode="numeric">
-      <button onclick="confirmTotp()">Potvrdit a zapnout</button>
+      <input type="text" id="confirm-code" placeholder="{{ ui.t.confirm_code_ph }}" autocomplete="one-time-code" inputmode="numeric">
+      <button onclick="confirmTotp()">{{ ui.t.confirm_enable }}</button>
     </div>
   </div>
 </div>
 <div id="totp-disable-box" hidden>
   <div class="dash-row">
-    <input type="password" id="disable-password" placeholder="Heslo" autocomplete="current-password">
-    <input type="text" id="disable-code" placeholder="Kód z aplikace / záložní kód" autocomplete="one-time-code">
-    <button onclick="disableTotp()">Vypnout 2FA</button>
+    <input type="password" id="disable-password" placeholder="{{ ui.t.password_ph }}" autocomplete="current-password">
+    <input type="text" id="disable-code" placeholder="{{ ui.t.app_or_recovery_code_ph }}" autocomplete="one-time-code">
+    <button onclick="disableTotp()">{{ ui.t.disable_2fa }}</button>
     <span class="dash-msg" id="disable-msg"></span>
   </div>
-  <h2>Záložní kódy</h2>
+  <h2>{{ ui.t.recovery_title }}</h2>
   <div class="dash-row">
-    <input type="password" id="recovery-password" placeholder="Heslo" autocomplete="current-password">
-    <input type="text" id="recovery-code" placeholder="Kód z aplikace" autocomplete="one-time-code">
-    <button onclick="regenerateRecovery()">Vygenerovat nové záložní kódy</button>
+    <input type="password" id="recovery-password" placeholder="{{ ui.t.password_ph }}" autocomplete="current-password">
+    <input type="text" id="recovery-code" placeholder="{{ ui.t.app_code_ph }}" autocomplete="one-time-code">
+    <button onclick="regenerateRecovery()">{{ ui.t.regenerate_recovery }}</button>
     <span class="dash-msg" id="recovery-msg"></span>
   </div>
 </div>
 <div id="recovery-codes-box" hidden>
-  <p><strong>Záložní kódy si uložte na bezpečné místo – zobrazí se jen jednou.
-     Každý kód lze použít jen jednou.</strong></p>
+  <p><strong>{{ ui.t.recovery_warning }}</strong></p>
   <pre class="dash-pre" id="recovery-codes"></pre>
 </div>
 {% endblock %}

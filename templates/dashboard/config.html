@@ -1,13 +1,12 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Config{% endblock %}
+{% block title %}{{ ui.t.nav_config }}{% endblock %}
 {% block content %}
-<h1>Configuration</h1>
-<p>Changes are written to the config file and take effect after a restart.
-Secret values are never shown; leave them empty to keep the current value.</p>
+<h1>{{ ui.t.config_title }}</h1>
+<p>{{ ui.t.config_intro }}</p>
 <form id="config-form"></form>
 <div class="dash-row">
-  <button onclick="saveConfig()">Save config</button>
-  <button onclick="restartServer()">Restart server</button>
+  <button onclick="saveConfig()">{{ ui.t.save_config }}</button>
+  <button onclick="restartServer()">{{ ui.t.restart_server }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
 {% endblock %}

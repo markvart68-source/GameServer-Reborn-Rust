@@ -1,18 +1,18 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Users{% endblock %}
+{% block title %}{{ ui.t.nav_users }}{% endblock %}
 {% block content %}
-<h1>Users</h1>
+<h1>{{ ui.t.nav_users }}</h1>
 <p id="whitelist-note"></p>
 <div class="dash-row">
-  <input id="query" type="search" placeholder="Search name, email, MayhemId, UserId">
-  <button onclick="loadUsers(1)">Search</button>
-  <button onclick="loadUsers(page-1)">← Prev</button>
+  <input id="query" type="search" placeholder="{{ ui.t.users_search_ph }}">
+  <button onclick="loadUsers(1)">{{ ui.t.search }}</button>
+  <button onclick="loadUsers(page-1)">{{ ui.t.prev }}</button>
   <span id="page-label"></span>
-  <button onclick="loadUsers(page+1)">Next →</button>
+  <button onclick="loadUsers(page+1)">{{ ui.t.next }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
 <table class="dash-table"><thead><tr>
-<th>UserName</th><th>UserEmail</th><th>MayhemId</th><th>UserId</th><th>LastPlayedTime</th><th>Stav</th><th></th>
+<th>UserName</th><th>UserEmail</th><th>MayhemId</th><th>UserId</th><th>LastPlayedTime</th><th>{{ ui.t.col_state }}</th><th></th>
 </tr></thead><tbody id="users-body"></tbody></table>
 {% endblock %}
 {% block scripts %}
@@ -24,21 +24,19 @@ async function loadUsers(p){
     page, pageSize: 10, query: document.getElementById('query').value})});
   const body = document.getElementById('users-body');
   if (!r.ok) { document.getElementById('msg').textContent = r.text; return; }
-  document.getElementById('page-label').textContent = 'Page ' + page;
-  document.getElementById('whitelist-note').textContent = r.data.whitelistEnabled
-    ? 'Whitelist režim je ZAPNUTÝ (whitelist_enabled): do hry se přihlásí jen hráči na whitelistu.'
-    : 'Whitelist režim je vypnutý (whitelist_enabled = false); příznak whitelistu jde nastavit předem.';
+  document.getElementById('page-label').textContent = T.page + ' ' + page;
+  document.getElementById('whitelist-note').textContent = r.data.whitelistEnabled ? T.whitelistOn : T.whitelistOff;
   body.innerHTML = r.data.data.map(u => `<tr>
     <td>${esc(u.UserName)}</td><td>${esc(u.UserEmail)}</td><td>${esc(u.MayhemId)}</td>
     <td>${esc(u.UserId)}</td><td>${esc(u.LastPlayedTime ?? '')}</td>
-    <td>${u.Banned ? 'ZABANOVÁN: ' + esc(u.BanReason ?? '') : ''}${u.Whitelisted ? ' whitelist' : ''}</td>
+    <td>${u.Banned ? T.banned + ': ' + esc(u.BanReason ?? '') : ''}${u.Whitelisted ? ' whitelist' : ''}</td>
     <td>
-      <button onclick="editUser('${esc(u.MayhemId)}')">Edit</button>
+      <button onclick="editUser('${esc(u.MayhemId)}')">${T.edit}</button>
       ${u.Banned
-        ? `<button onclick="unbanUser('${esc(u.MayhemId)}')">Odbanovat</button>`
-        : `<button onclick="banUser('${esc(u.MayhemId)}')">Ban</button>`}
-      <button onclick="toggleWhitelist('${esc(u.MayhemId)}', ${u.Whitelisted ? 'false' : 'true'})">${u.Whitelisted ? 'Odebrat z whitelistu' : 'Na whitelist'}</button>
-      <button onclick="deleteUser('${esc(u.MayhemId)}')">Delete</button>
+        ? `<button onclick="unbanUser('${esc(u.MayhemId)}')">${T.unban}</button>`
+        : `<button onclick="banUser('${esc(u.MayhemId)}')">${T.ban}</button>`}
+      <button onclick="toggleWhitelist('${esc(u.MayhemId)}', ${u.Whitelisted ? 'false' : 'true'})">${u.Whitelisted ? T.whitelistRemove : T.whitelistAdd}</button>
+      <button onclick="deleteUser('${esc(u.MayhemId)}')">${T.delete_}</button>
     </td></tr>`).join('');
 }
 async function editUser(mayhemId){

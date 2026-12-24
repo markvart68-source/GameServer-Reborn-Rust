@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ ui.lang }}" data-theme="{{ ui.theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dashboard | {% block title %}General{% endblock %}</title>
+<title>Dashboard | {% block title %}{{ ui.t.nav_general }}{% endblock %}</title>
 <link rel="stylesheet" href="/dashboard/assets/dashboard.css">
 <style>
   .dash-table{width:100%;border-collapse:collapse}.dash-table td,.dash-table th{padding:.4rem .6rem;text-align:left}
@@ -16,26 +16,51 @@
 <nav class="sidebar">
   <div class="sidebar-header"><h1>Server Admin</h1></div>
   <ul class="navbar">
-    <li class="navbar-item"><a href="/dashboard"><span>General</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/event"><span>Event</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/users"><span>Users</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/players"><span>Players</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/savefiles"><span>Savefiles</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/backups"><span>Backups</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/config"><span>Config</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/logs"><span>Logs</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/security"><span>Zabezpečení</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/audit"><span>Audit log</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/bulk"><span>Hromadné akce</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/logins"><span>Přihlášení</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/stats"><span>Statistiky</span></a></li>
+    <li class="navbar-item"><a href="/dashboard"><span>{{ ui.t.nav_general }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/event"><span>{{ ui.t.nav_event }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/users"><span>{{ ui.t.nav_users }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/players"><span>{{ ui.t.nav_players }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/savefiles"><span>{{ ui.t.nav_savefiles }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/backups"><span>{{ ui.t.nav_backups }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/config"><span>{{ ui.t.nav_config }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/logs"><span>{{ ui.t.nav_logs }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/security"><span>{{ ui.t.nav_security }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/audit"><span>{{ ui.t.nav_audit }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/bulk"><span>{{ ui.t.nav_bulk }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/logins"><span>{{ ui.t.nav_logins }}</span></a></li>
+    <li class="navbar-item"><a href="/dashboard/stats"><span>{{ ui.t.nav_stats }}</span></a></li>
   </ul>
-  <button class="logout-button" onclick="adminLogout()"><span>Logout</span></button>
+  {% include "dashboard/prefs.html" %}
+  <button class="logout-button" onclick="adminLogout()"><span>{{ ui.t.logout }}</span></button>
 </nav>
 <main class="content-container"><div class="content-wrapper">
 {% block content %}{% endblock %}
 </div></main>
 <script>
+// Hlavní dynamické texty (tlačítka v tabulkách apod.) ve
+// zvoleném jazyce; serverové odpovědi API se nepřekládají.
+// Texty v T nesmí obsahovat znak " (rozbil by JS řetězec).
+const T = {
+  page: "{{ ui.t.page }}",
+  edit: "{{ ui.t.edit }}",
+  delete_: "{{ ui.t.delete }}",
+  ban: "{{ ui.t.ban }}",
+  unban: "{{ ui.t.unban }}",
+  banned: "{{ ui.t.banned }}",
+  whitelistAdd: "{{ ui.t.whitelist_add }}",
+  whitelistRemove: "{{ ui.t.whitelist_remove }}",
+  whitelistOn: "{{ ui.t.whitelist_on }}",
+  whitelistOff: "{{ ui.t.whitelist_off }}",
+  setDonuts: "{{ ui.t.set_donuts }}",
+  exportTown: "{{ ui.t.export_town }}",
+  importTown: "{{ ui.t.import_town }}",
+  importTownConfirm: "{{ ui.t.import_town_confirm }}",
+  resetTimers: "{{ ui.t.reset_timers }}",
+  deleteTown: "{{ ui.t.delete_town }}",
+  deleteTownConfirm: "{{ ui.t.delete_town_confirm }}",
+  auditEmpty: "{{ ui.t.audit_empty }}",
+  loginsEmpty: "{{ ui.t.logins_empty }}"
+};
 async function api(path, opts) {
   const res = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
   const text = await res.text();

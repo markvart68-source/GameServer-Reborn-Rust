@@ -6,6 +6,12 @@
 //! admin přihlášení (viz [`super::dashboard`]), friends endpointy
 //! cookie `userToken` hráče. Tvar JSON odpovědí kopíruje originál.
 //!
+//! Import města (admin `savefiles/upload` i userdash
+//! `uploadTown`) soubor před uložením ověří jako platný
+//! `LandMessage`, původní město zálohuje vedle něj jako
+//! `<soubor>.bak-<čas>` a zapisuje atomicky; neplatný soubor
+//! se odmítne a původní město zůstane beze změny.
+//!
 //! Odchylky z bezpečnostních důvodů: `friends/debug/all-users`
 //! vyžaduje admina (originál stačil jakýkoli token v cookie, ani
 //! neověřoval existenci uživatele) a mazání souborů validuje
@@ -1200,6 +1206,10 @@ async fn savefiles_get(State(state): State<AppState>, headers: HeaderMap, body: 
     .await
 }
 
+/// Největší přijímaný import města (stejný limit jako
+/// protobuf těla herního API, 50 MiB).
+pub const MAX_TOWN_BYTES: usize = 52_428_800;
+
 /// Přečte multipart formulář: pole `town` (soubor) a textová pole.
 pub async fn read_town_upload(
     mut multipart: Multipart,
@@ -1219,6 +1229,10 @@ pub async fn read_town_upload(
         match field.bytes().await {
             Ok(bytes) => {
                 if name == "town" {
+                    if bytes.len() > MAX_TOWN_BYTES {
+                        return Err((StatusCode::PAYLOAD_TOO_LARGE, "Town file is too large")
+                            .into_response());
+                    }
                     town = Some(bytes);
                 } else {
                     fields.insert(name, String::from_utf8_lossy(&bytes).into_owned());
@@ -1233,17 +1247,64 @@ pub async fn read_town_upload(
     Ok((fields, town))
 }
 
-pub fn write_town_file(path: &Path, bytes: &Bytes) -> Result<(), Response> {
+/// Ověří importované město: neprázdné a dekódovatelné jako
+/// protobuf `LandMessage` (formát exportu z originálu).
+/// Neplatný soubor se odmítne dřív, než se cokoli přepíše.
+pub fn validate_town_bytes(bytes: &[u8]) -> Result<(), Response> {
+    use prost::Message;
+    if bytes.is_empty() || bytes.len() > MAX_TOWN_BYTES {
+        return Err((StatusCode::BAD_REQUEST, "Invalid town file").into_response());
+    }
+    crate::proto::data::LandMessage::decode(bytes).map_err(|err| {
+        tracing::warn!(%err, "import města odmítnut: neplatný LandMessage");
+        (StatusCode::BAD_REQUEST, "Invalid town file").into_response()
+    })?;
+    Ok(())
+}
+
+/// Uloží importované město: nejdřív validace, pak záloha
+/// původního města vedle něj (`<soubor>.bak-<unix čas>`,
+/// při kolizi s příponou `-1`, `-2`, …) a atomický zápis
+/// přes dočasný soubor ve stejném adresáři. Při jakémkoli
+/// selhání zůstává původní město beze změny. Vrací cestu
+/// k záloze, pokud původní město existovalo a nebylo prázdné.
+pub fn write_town_file(path: &Path, bytes: &Bytes) -> Result<Option<PathBuf>, Response> {
+    validate_town_bytes(bytes)?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|err| {
             tracing::error!(%err, "vytvoření adresáře města selhalo");
             (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
         })?;
     }
-    std::fs::write(path, bytes).map_err(|err| {
-        tracing::error!(%err, "zápis města selhal");
+    let internal = |err: std::io::Error, what: &str| {
+        tracing::error!(%err, what, "import města selhal");
         (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
-    })
+    };
+    // Záloha původního města (jen neprázdného) před přepsáním.
+    let mut backup = None;
+    if path.is_file() && std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 0 {
+        let stamp = now_secs();
+        let mut candidate = PathBuf::from(format!("{}.bak-{stamp}", path.display()));
+        let mut suffix = 1;
+        while candidate.exists() {
+            candidate = PathBuf::from(format!("{}.bak-{stamp}-{suffix}", path.display()));
+            suffix += 1;
+        }
+        std::fs::copy(path, &candidate).map_err(|err| internal(err, "záloha původního města"))?;
+        backup = Some(candidate);
+    }
+    // Atomický zápis: dočasný soubor + rename ve stejném adresáři.
+    let tmp = PathBuf::from(format!(
+        "{}.import-tmp-{}",
+        path.display(),
+        std::process::id()
+    ));
+    std::fs::write(&tmp, bytes).map_err(|err| internal(err, "zápis dočasného města"))?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(internal(err, "přesun importovaného města"));
+    }
+    Ok(backup)
 }
 
 pub fn export_town_file(path: &Path) -> Response {
@@ -1294,12 +1355,17 @@ async fn savefiles_upload(
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
         };
         match write_town_file(&path, &bytes) {
-            Ok(()) => {
+            Ok(backup) => {
+                let backup_name = backup
+                    .as_deref()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 audit(
                     &state,
                     &actor,
                     "savefile_upload",
-                    &format!("mayhemId={mayhem_id}"),
+                    &format!("mayhemId={mayhem_id} backup={backup_name}"),
                 );
                 (StatusCode::OK, "Town uploaded").into_response()
             }

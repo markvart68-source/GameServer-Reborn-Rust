@@ -101,11 +101,14 @@ Server standardně naslouchá na portu 4242:
 - `GET /metrics` → Prometheus metriky (standardně jen pro admina,
   hlavička `x-admin-key`; `metrics_require_admin = false` vrací
   veřejné chování originálu)
-- Admin dashboard na `/dashboard` (general, event, users, players,
-  savefiles, backups, config, logs, zabezpečení, audit log,
-  hromadné akce, přihlášení, statistiky) a jeho JSON API pod
-  `/dashboard/api/...`; přihlášení e-mailem a heslem, volitelně
-  s dvoufázovým ověřením (TOTP)
+- Admin dashboard na `/dashboard` (přehled, event, uživatelé,
+  hráči, uložená města, zálohy, konfigurace, logy, zabezpečení,
+  audit log, hromadné akce, přihlášení, statistiky) a jeho JSON
+  API pod `/dashboard/api/...`; přihlášení e-mailem a heslem,
+  volitelně s dvoufázovým ověřením (TOTP). Dashboard umí
+  češtinu (výchozí) i angličtinu a světlý/tmavý režim
+  (výchozí automaticky podle systému) – přepínače jsou
+  v postranním menu
 - User dashboard na `/userdash` (registrace a přihlášení e-mailem
   s ověřovacím kódem, změna jména/e-mailu, import/export města,
   správa přátel, smazání účtu) a API pod `/userdash/api/...`
@@ -265,6 +268,29 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   známé klíče v config souboru; běžící proces se nepřenačítá,
   změny platí po restartu (tlačítko restartu spouští stejnou
   binárku se stejnými argumenty jako originál).
+- Jazyk a vzhled admin dashboardu: přepínač v postranním menu
+  (na login/setup stránce nahoře) volí češtinu (výchozí), nebo
+  angličtinu (cookie `dash_lang`) a vzhled automaticky podle
+  systému (`prefers-color-scheme`, výchozí), světlý, nebo tmavý
+  (cookie `dash_theme`; CSS proměnné v `assets/dashboard.css`).
+  Přeložené jsou menu, nadpisy, tlačítka, hlavní popisky a úvodní
+  texty všech admin stránek včetně login/setup, průvodce prvním
+  spuštěním a hlavní dynamická tlačítka v tabulkách. Nepřeložené
+  zůstávají odpovědi a chybové zprávy API (tvar kompatibilní
+  s originálem), názvy konfiguračních klíčů, obsah logů a audit
+  logu a některé potvrzovací hlášky v JS. User dashboard zůstává
+  anglicky jako dosud.
+- Import města z originálu jedním kliknutím: v admin dashboardu
+  v sekci **Uložená města** u vybraného hráče tlačítko
+  *Importovat město* (v user dashboardu *Import town* pro vlastní
+  město) – vybere se soubor `.land` exportovaný z původního
+  serveru (tam tlačítko Export town, případně soubor
+  `data/<mayhemId>/<mayhemId>.land`). Soubor se před uložením
+  ověří jako platný protobuf `LandMessage` (max. 50 MiB);
+  neplatný soubor se odmítne (`400 Invalid town file`) a původní
+  město zůstane beze změny. Před přepsáním se původní město
+  zálohuje vedle něj jako `<soubor>.bak-<unix čas>` a zápis je
+  atomický. Hráč by při importu neměl být ve hře.
 - Zálohy a logy viz sekce „Provoz (Fáze 5)“ níže.
 - Další vědomé odchylky: `friends/debug/all-users` vyžaduje admina
   (originál přijímal jakýkoli neověřený token), mazání měst/účtů

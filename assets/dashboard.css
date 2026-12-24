@@ -12,19 +12,35 @@
   line-height: 1.5;
   font-weight: 400;
 
-  color: #f6f6f6;
-  background-color: #111110;
-
   --primary: #115587;
   --primary-hover: #0d7fa3;
   --primary-active: #0098ED;
   --success: #2ecc71;
   --danger: #e74c3c;
   --warning: #f39c12;
-  --dark: #111110;
-  --light: #f6f6f6;
   --border-radius: 8px;
   --transition: all 0.3s ease;
+
+  /* Tmavý režim (výchozí paleta dashboardu). Světlý režim
+     níže přepisuje jen tyto proměnné; volba se drží v cookie
+     dash_theme a promítá se do data-theme na <html>
+     (auto = podle prefers-color-scheme systému). */
+  --bg: #111110;
+  --surface: #1a1a19;
+  --surface-2: #2a2a29;
+  --text: #f6f6f6;
+  --muted: #b0b0b0;
+  --faint: #888;
+  --border: #333;
+  --border-strong: #444;
+  --input-bg: #2a2a29;
+  --table-head: #0f0f0e;
+  --row-hover: #252524;
+  --dark: var(--bg);
+  --light: var(--text);
+  color-scheme: dark;
+  color: var(--text);
+  background-color: var(--bg);
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -33,17 +49,50 @@
   -webkit-text-size-adjust: 100%;
 }
 
+/* Světlý režim: ruční volba, nebo automaticky podle systému. */
+:root[data-theme="light"] {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #e8ebef;
+  --text: #1b1e23;
+  --muted: #4b5563;
+  --faint: #6b7280;
+  --border: #d1d5db;
+  --border-strong: #9ca3af;
+  --input-bg: #ffffff;
+  --table-head: #eef1f5;
+  --row-hover: #f0f4f8;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="auto"] {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #e8ebef;
+  --text: #1b1e23;
+  --muted: #4b5563;
+  --faint: #6b7280;
+  --border: #d1d5db;
+  --border-strong: #9ca3af;
+  --input-bg: #ffffff;
+  --table-head: #eef1f5;
+  --row-hover: #f0f4f8;
+  color-scheme: light;
+  }
+}
+
 body {
   display: flex;
   min-height: 100vh;
-  background-color: var(--dark);
+  background-color: var(--bg);
 }
 
 /* Sidebar Navigation */
 .sidebar {
   width: 280px;
-  background-color: #1a1a19;
-  border-right: 1px solid #333;
+  background-color: var(--surface);
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   padding: 1.5rem 0;
@@ -58,14 +107,14 @@ body {
 
 .sidebar-header {
   padding: 0 1.5rem 1.5rem;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--border);
   margin-bottom: 1rem;
 }
 
 .sidebar-header h1 {
   font-size: 1.5rem;
   font-weight: 600;
-  color: var(--light);
+  color: var(--text);
 }
 
 .menu-toggle {
@@ -105,7 +154,7 @@ body {
   align-items: center;
   gap: 0.75rem;
   padding: 0.75rem 1rem;
-  color: var(--light);
+  color: var(--text);
   text-decoration: none;
   border-radius: var(--border-radius);
   transition: var(--transition);
@@ -147,7 +196,7 @@ body {
   margin-left: 280px;
   display: flex;
   flex-direction: column;
-  background-color: var(--dark);
+  background-color: var(--bg);
   min-height: 100vh;
 }
 
@@ -163,7 +212,7 @@ body {
   margin: 0 0 1rem 0;
   font-size: 1.75rem;
   font-weight: 600;
-  color: var(--light);
+  color: var(--text);
 }
 
 /* Stats Grid */
@@ -176,8 +225,8 @@ body {
 }
 
 .stat-card {
-  background-color: #1a1a19;
-  border: 1px solid #333;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--border-radius);
   padding: 1.5rem;
   display: flex;
@@ -206,7 +255,7 @@ body {
 
 .stat-label {
   font-size: 0.875rem;
-  color: #b0b0b0;
+  color: var(--muted);
   margin-bottom: 0.25rem;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -215,13 +264,13 @@ body {
 .stat-value {
   font-size: 1.5rem;
   font-weight: 600;
-  color: var(--light);
+  color: var(--text);
 }
 
 /* Actions Section */
 .actions-section {
-  background-color: #1a1a19;
-  border: 1px solid #333;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--border-radius);
   padding: 1.5rem;
 }
@@ -329,10 +378,11 @@ select {
   transition: var(--transition);
 }
 
-input {
-  background-color: #2a2a29;
-  color: var(--light);
-  border: 1px solid #444;
+input,
+textarea {
+  background-color: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
 }
 
 input:focus {
@@ -356,14 +406,14 @@ button:active:not(.menu-toggle, .logout-button) {
 }
 
 select {
-  border: 1px solid #444;
+  border: 1px solid var(--border-strong);
   cursor: pointer;
   padding: 0.7rem 0.5rem;
   max-width: 100%;
 }
 
 ::placeholder {
-  color: #999;
+  color: var(--faint);
   opacity: 1;
 }
 
@@ -400,7 +450,7 @@ select {
     left: 0;
     right: 0;
     border-right: none;
-    border-top: 1px solid #333;
+    border-top: 1px solid var(--border);
     padding: 0;
     transform: translateY(100%);
     transition: transform 0.3s ease;
@@ -560,15 +610,15 @@ select {
   max-height: 65vh;
   overflow-y: auto;
   overflow-x: auto;
-  background-color: #1a1a19;
+  background-color: var(--surface);
   border-radius: var(--border-radius);
-  border: 1px solid #333;
+  border: 1px solid var(--border);
 }
 
 .table {
   width: 100%;
-  color: #fff;
-  background-color: #1a1a19;
+  color: var(--text);
+  background-color: var(--surface);
   border-collapse: collapse;
 }
 
@@ -579,11 +629,11 @@ select {
 .table th,
 .table td {
   padding: 0.75rem;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--border);
 }
 
 .table th {
-  background-color: #0f0f0e;
+  background-color: var(--table-head);
   font-weight: 600;
   text-align: left;
   position: sticky;
@@ -718,8 +768,8 @@ select {
 
 /* Content Sections */
 .content-section {
-  background-color: #1a1a19;
-  border: 1px solid #333;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--border-radius);
   padding: 1.5rem;
   margin-bottom: 1rem;
@@ -729,7 +779,7 @@ select {
 .section-title {
   font-size: 1.25rem;
   font-weight: 600;
-  color: var(--light);
+  color: var(--text);
   margin-bottom: 1.5rem;
   border-bottom: 2px solid var(--primary);
   padding-bottom: 0.75rem;
@@ -757,7 +807,7 @@ select {
 }
 
 .data-table thead {
-  background-color: #2a2a29;
+  background-color: var(--surface-2);
   border-bottom: 2px solid var(--primary);
 }
 
@@ -765,7 +815,7 @@ select {
   padding: 1rem;
   text-align: left;
   font-weight: 600;
-  color: var(--light);
+  color: var(--text);
   text-transform: uppercase;
   font-size: 0.875rem;
   letter-spacing: 0.5px;
@@ -773,18 +823,18 @@ select {
 
 .data-table td {
   padding: 0.875rem 1rem;
-  border-bottom: 1px solid #333;
-  color: #b0b0b0;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
 }
 
 .data-table tbody tr:hover {
-  background-color: #252524;
+  background-color: var(--row-hover);
   transition: background-color 0.2s ease;
 }
 
 .data-table code {
-  background-color: #2a2a29;
-  color: #00bfa4;
+  background-color: var(--surface-2);
+  color: var(--primary-active);
   padding: 0.25rem 0.5rem;
   border-radius: 3px;
   font-size: 0.9em;
@@ -805,8 +855,8 @@ select {
 }
 
 .refresh-control {
-  background-color: #1a1a19;
-  border: 1px solid #333;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--border-radius);
   padding: 1.5rem;
   display: flex;
@@ -832,7 +882,7 @@ select {
 }
 
 .text-muted {
-  color: #888;
+  color: var(--faint);
 }
 
 .text-warning {
@@ -846,13 +896,33 @@ select {
 .page-header {
   margin-bottom: 0.25rem;
   padding-bottom: 0.5rem;
-  border-bottom: 2px solid #333;
+  border-bottom: 2px solid var(--border);
 }
 
 .page-header h1 {
   font-size: 2rem;
   font-weight: 700;
-  color: var(--light);
+  color: var(--text);
   margin: 0;
   padding: 0;
+}
+/* Přepínače jazyka a vzhledu (postranní menu, login/setup). */
+.dash-prefs {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  align-items: end;
+  margin: 0 1rem 1rem;
+}
+.dash-prefs label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.dash-prefs select {
+  background-color: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
 }

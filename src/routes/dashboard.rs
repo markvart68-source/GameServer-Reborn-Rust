@@ -20,6 +20,11 @@
 //! v prohlížeči ani původní cookie `adminKey` už nefunguje.
 //! Nouzový reset účtu: `admin_reset = true` v config.toml
 //! (viz README).
+//!
+//! Jazyk (čeština výchozí / angličtina) a vzhled
+//! (automaticky podle systému / světlý / tmavý) se volí
+//! přepínačem v menu a drží v cookies `dash_lang`
+//! a `dash_theme` (viz [`super::dashboard_ui`]).
 
 use std::time::{Duration, Instant};
 
@@ -34,6 +39,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::{blocking, now_secs};
+use super::dashboard_ui::{Lang, Ui};
 use crate::admin_auth;
 use crate::app::AppState;
 use crate::db::AdminAccount;
@@ -146,11 +152,15 @@ fn render<T: Template>(template: T) -> Response {
 
 #[derive(Template)]
 #[template(path = "dashboard/login.html")]
-struct LoginPage;
+struct LoginPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/setup.html")]
-struct SetupPage;
+struct SetupPage {
+    ui: Ui,
+}
 
 /// Jedna položka průvodce prvním spuštěním na hlavní
 /// stránce dashboardu.
@@ -166,59 +176,83 @@ pub struct ChecklistItem {
 #[derive(Template)]
 #[template(path = "dashboard/general.html")]
 struct GeneralPage {
+    ui: Ui,
     checklist: Vec<ChecklistItem>,
     checklist_all_done: bool,
 }
 
 #[derive(Template)]
 #[template(path = "dashboard/event.html")]
-struct EventPage;
+struct EventPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/users.html")]
-struct UsersPage;
+struct UsersPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/players.html")]
-struct PlayersPage;
+struct PlayersPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/savefiles.html")]
-struct SavefilesPage;
+struct SavefilesPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/backups.html")]
-struct BackupsPage;
+struct BackupsPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/config.html")]
-struct ConfigPage;
+struct ConfigPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/logs.html")]
-struct LogsPage;
+struct LogsPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/security.html")]
-struct SecurityPage;
+struct SecurityPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/audit.html")]
-struct AuditPage;
+struct AuditPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/bulk.html")]
-struct BulkPage;
+struct BulkPage {
+    ui: Ui,
+}
 
 #[derive(Template)]
 #[template(path = "dashboard/logins.html")]
-struct LoginsPage;
+struct LoginsPage {
+    ui: Ui,
+}
 
 /// Stránka statistik: SVG grafy se generují na serveru
 /// (viz [`crate::stats`]), bez JS knihoven.
 #[derive(Template)]
 #[template(path = "dashboard/stats.html")]
 struct StatsPage {
+    ui: Ui,
     days: i64,
     active_svg: String,
     new_svg: String,
@@ -235,24 +269,26 @@ fn admin_page<T: Template>(state: &AppState, headers: &HeaderMap, page: T) -> Re
     if is_admin(state, headers) {
         return render(page);
     }
-    unauthenticated_page(state)
+    unauthenticated_page(state, headers)
 }
 
-fn unauthenticated_page(state: &AppState) -> Response {
+fn unauthenticated_page(state: &AppState, headers: &HeaderMap) -> Response {
+    let ui = Ui::from_headers(headers);
     match state.db.admin_account() {
-        Ok(None) => render(SetupPage),
-        Ok(Some(_)) => render(LoginPage),
+        Ok(None) => render(SetupPage { ui }),
+        Ok(Some(_)) => render(LoginPage { ui }),
         Err(err) => {
             tracing::error!(%err, "čtení admin účtu selhalo");
-            render(LoginPage)
+            render(LoginPage { ui })
         }
     }
 }
 
 macro_rules! page_handler {
-    ($name:ident, $page:expr) => {
+    ($name:ident, $page:ident) => {
         async fn $name(State(state): State<AppState>, headers: HeaderMap) -> Response {
-            admin_page(&state, &headers, $page)
+            let ui = Ui::from_headers(&headers);
+            admin_page(&state, &headers, $page { ui })
         }
     };
 }
@@ -289,7 +325,7 @@ fn checklist_item(
 
 /// Je nastavené odesílání ověřovacích kódů (SMTP, nebo TSTO API)?
 /// Výchozí ukázkové SMTP hodnoty se za nastavené nepočítají.
-fn email_setup(config: &crate::config::Config) -> (bool, String) {
+fn email_setup(config: &crate::config::Config, lang: Lang) -> (bool, String) {
     let smtp_ok = config.use_smtp
         && !config.smtp_host.trim().is_empty()
         && config.smtp_host != "mail.example.com"
@@ -299,31 +335,51 @@ fn email_setup(config: &crate::config::Config) -> (bool, String) {
         && !config.tsto_api_key.trim().is_empty()
         && !config.tsto_api_team.trim().is_empty();
     if smtp_ok && tsto_ok {
-        (true, "SMTP i TSTO API jsou zapnuté.".to_owned())
+        (
+            true,
+            lang.pick(
+                "SMTP i TSTO API jsou zapnuté.",
+                "Both SMTP and the TSTO API are enabled.",
+            )
+            .to_owned(),
+        )
     } else if smtp_ok {
-        (true, "SMTP je zapnuté.".to_owned())
+        (
+            true,
+            lang.pick("SMTP je zapnuté.", "SMTP is enabled.").to_owned(),
+        )
     } else if tsto_ok {
-        (true, "TSTO API je zapnuté.".to_owned())
+        (
+            true,
+            lang.pick("TSTO API je zapnuté.", "The TSTO API is enabled.")
+                .to_owned(),
+        )
     } else if config.use_smtp {
         (
             false,
-            "SMTP je zapnuté, ale chybí skutečné údaje (smtp_host/smtp_user/smtp_pass) \
-             v config.toml; bez nich se ověřovací kódy neodešlou."
-                .to_owned(),
+            lang.pick(
+                "SMTP je zapnuté, ale chybí skutečné údaje (smtp_host/smtp_user/smtp_pass) v config.toml; bez nich se ověřovací kódy neodešlou.",
+                "SMTP is enabled but real credentials (smtp_host/smtp_user/smtp_pass) are missing in config.toml; verification codes will not be sent without them.",
+            )
+            .to_owned(),
         )
     } else if config.use_tsto_api {
         (
             false,
-            "TSTO API je zapnuté, ale chybí tsto_api_key nebo tsto_api_team v config.toml."
-                .to_owned(),
+            lang.pick(
+                "TSTO API je zapnuté, ale chybí tsto_api_key nebo tsto_api_team v config.toml.",
+                "The TSTO API is enabled but tsto_api_key or tsto_api_team is missing in config.toml.",
+            )
+            .to_owned(),
         )
     } else {
         (
             false,
-            "SMTP ani TSTO API není zapnuté – ověřovací kódy se neposílají ani \
-             nekontrolují. Pro veřejný provoz zapni use_smtp, nebo use_tsto_api \
-             v config.toml a server restartuj."
-                .to_owned(),
+            lang.pick(
+                "SMTP ani TSTO API není zapnuté – ověřovací kódy se neposílají ani nekontrolují. Pro veřejný provoz zapni use_smtp, nebo use_tsto_api v config.toml a server restartuj.",
+                "Neither SMTP nor the TSTO API is enabled – verification codes are neither sent nor checked. For public operation enable use_smtp or use_tsto_api in config.toml and restart the server.",
+            )
+            .to_owned(),
         )
     }
 }
@@ -361,60 +417,87 @@ fn count_dlc_files(dir: &std::path::Path) -> usize {
 /// existenci admin účtu, DLC adresář a seznam záloh – žádné
 /// citlivé hodnoty (hesla, klíče) se do stránky nedostanou.
 pub fn setup_checklist(state: &AppState) -> Vec<ChecklistItem> {
+    setup_checklist_lang(state, Lang::Cs)
+}
+
+/// Checklist v zvoleném jazyce dashboardu.
+pub fn setup_checklist_lang(state: &AppState, lang: Lang) -> Vec<ChecklistItem> {
     let config = &state.config;
     let mut items = Vec::new();
 
     let admin_exists = matches!(state.db.admin_account(), Ok(Some(_)));
     items.push(checklist_item(
-        "Admin účet vytvořen",
+        lang.pick("Admin účet vytvořen", "Admin account created"),
         admin_exists,
         if admin_exists {
-            "Přihlášení do dashboardu e-mailem a heslem je nastavené.".to_owned()
+            lang.pick("Přihlášení do dashboardu e-mailem a heslem je nastavené.", "Dashboard login with email and password is set up.").to_owned()
         } else {
-            "Admin účet zatím neexistuje – odhlas se (nebo otevři dashboard \
-             bez x-admin-key) a dokonči setup formulář."
-                .to_owned()
+            lang.pick("Admin účet zatím neexistuje – odhlas se (nebo otevři dashboard bez x-admin-key) a dokonči setup formulář.", "No admin account exists yet – log out (or open the dashboard without x-admin-key) and complete the setup form.").to_owned()
         },
         "/dashboard/security",
-        "Zabezpečení",
+        lang.texts().nav_security,
     ));
 
-    let (email_done, email_detail) = email_setup(config);
+    let (email_done, email_detail) = email_setup(config, lang);
     items.push(checklist_item(
-        "SMTP / TSTO API nastaveno",
+        lang.pick("SMTP / TSTO API nastaveno", "SMTP / TSTO API configured"),
         email_done,
         email_detail,
         "/dashboard/config",
-        "Konfigurace",
+        lang.texts().nav_config,
     ));
 
     let dlc_dir = config.dlc_directory.display().to_string();
     let (dlc_done, dlc_detail) = if !config.serve_dlcs_locally {
         (
             true,
-            "Lokální servírování DLC je vypnuté (serve_dlcs_locally = false).".to_owned(),
+            lang.pick(
+                "Lokální servírování DLC je vypnuté (serve_dlcs_locally = false).",
+                "Serving DLCs locally is disabled (serve_dlcs_locally = false).",
+            )
+            .to_owned(),
         )
     } else if !config.dlc_directory.is_dir() {
         (
             false,
-            format!("Složka {dlc_dir} neexistuje – vytvoř ji a nahraj do ní DLC soubory hry."),
+            match lang {
+                Lang::Cs => format!(
+                    "Složka {dlc_dir} neexistuje – vytvoř ji a nahraj do ní DLC soubory hry."
+                ),
+                Lang::En => format!(
+                    "Folder {dlc_dir} does not exist – create it and put the game DLC files in it."
+                ),
+            },
         )
     } else {
         let files = count_dlc_files(&config.dlc_directory);
         if files > 0 {
-            (true, format!("Složka {dlc_dir} obsahuje {files} souborů."))
+            (
+                true,
+                match lang {
+                    Lang::Cs => format!("Složka {dlc_dir} obsahuje {files} souborů."),
+                    Lang::En => format!("Folder {dlc_dir} contains {files} files."),
+                },
+            )
         } else {
             (
                 false,
-                format!(
-                    "Složka {dlc_dir} neobsahuje žádné DLC soubory – nahraj do ní DLC soubory \
-                     hry, jinak si je klient nestáhne."
-                ),
+                match lang {
+                    Lang::Cs => format!(
+                        "Složka {dlc_dir} neobsahuje žádné DLC soubory – nahraj do ní DLC soubory hry, jinak si je klient nestáhne."
+                    ),
+                    Lang::En => format!(
+                        "Folder {dlc_dir} contains no DLC files – put the game DLC files in it, otherwise the client cannot download them."
+                    ),
+                },
             )
         }
     };
     items.push(checklist_item(
-        "DLC složka existuje a obsahuje soubory",
+        lang.pick(
+            "DLC složka existuje a obsahuje soubory",
+            "DLC folder exists and contains files",
+        ),
         dlc_done,
         dlc_detail,
         "",
@@ -437,49 +520,51 @@ pub fn setup_checklist(state: &AppState) -> Vec<ChecklistItem> {
     let (backup_done, backup_detail) = if config.backup_interval_ms == 0 {
         (
             false,
-            "Automatické zálohy jsou vypnuté (backup_interval_ms = 0). \
-             Nastav interval v config.toml, nebo zálohuj ručně."
-                .to_owned(),
+            lang.pick("Automatické zálohy jsou vypnuté (backup_interval_ms = 0). Nastav interval v config.toml, nebo zálohuj ručně.", "Automatic backups are disabled (backup_interval_ms = 0). Set an interval in config.toml, or back up manually.").to_owned(),
         )
     } else if let Some(timestamp) = last_backup_ms {
         (
             true,
-            format!(
-                "Automatické zálohy běží, poslední záloha: {}.",
-                super::common::iso8601_utc(timestamp / 1000)
-            ),
+            match lang {
+                Lang::Cs => format!(
+                    "Automatické zálohy běží, poslední záloha: {}.",
+                    super::common::iso8601_utc(timestamp / 1000)
+                ),
+                Lang::En => format!(
+                    "Automatic backups are running, last backup: {}.",
+                    super::common::iso8601_utc(timestamp / 1000)
+                ),
+            },
         )
     } else {
         (
             false,
-            "Automatické zálohy jsou zapnuté, ale zatím žádná neproběhla \
-             (první běží krátce po startu) – případně vytvoř zálohu ručně."
-                .to_owned(),
+            lang.pick("Automatické zálohy jsou zapnuté, ale zatím žádná neproběhla (první běží krátce po startu) – případně vytvoř zálohu ručně.", "Automatic backups are enabled but none has run yet (the first runs shortly after start) – or create a backup manually.").to_owned(),
         )
     };
     items.push(checklist_item(
-        "Zálohy zapnuté a poslední záloha proběhla",
+        lang.pick(
+            "Zálohy zapnuté a poslední záloha proběhla",
+            "Backups enabled and the last backup ran",
+        ),
         backup_done,
         backup_detail,
         "/dashboard/backups",
-        "Zálohy",
+        lang.texts().nav_backups,
     ));
 
     let mode = config.auto_update.as_str();
     let channel = config.update_channel.as_str();
     items.push(checklist_item(
-        "Autoupdate režim a kanál",
+        lang.pick("Autoupdate režim a kanál", "Auto-update mode and channel"),
         config.auto_update != crate::config::AutoUpdateMode::Off,
         if config.auto_update == crate::config::AutoUpdateMode::Off {
-            format!(
-                "Režim: {mode}, kanál: {channel} – nové verze se nekontrolují. \
-                 Zvaž auto_update = \"check\" v config.toml."
-            )
+            match lang { Lang::Cs => format!("Režim: {mode}, kanál: {channel} – nové verze se nekontrolují. Zvaž auto_update = \"check\" v config.toml."), Lang::En => format!("Mode: {mode}, channel: {channel} – new versions are not checked. Consider auto_update = \"check\" in config.toml.") }
         } else {
-            format!("Režim: {mode}, kanál: {channel}.")
+            match lang { Lang::Cs => format!("Režim: {mode}, kanál: {channel}."), Lang::En => format!("Mode: {mode}, channel: {channel}.") }
         },
         "/dashboard/config",
-        "Konfigurace",
+        lang.texts().nav_config,
     ));
 
     items
@@ -489,11 +574,12 @@ pub fn setup_checklist(state: &AppState) -> Vec<ChecklistItem> {
 /// Checklist se počítá jen pro přihlášeného admina.
 async fn general(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !is_admin(&state, &headers) {
-        return unauthenticated_page(&state);
+        return unauthenticated_page(&state, &headers);
     }
-    let checklist = setup_checklist(&state);
+    let checklist = setup_checklist_lang(&state, Lang::from_headers(&headers));
     let checklist_all_done = checklist.iter().all(|item| item.done);
     render(GeneralPage {
+        ui: Ui::from_headers(&headers),
         checklist,
         checklist_all_done,
     })
@@ -512,23 +598,24 @@ async fn stats_page(
     Query(query): Query<StatsPageQuery>,
 ) -> Response {
     if !is_admin(&state, &headers) {
-        return unauthenticated_page(&state);
+        return unauthenticated_page(&state, &headers);
     }
     let days = if query.days == Some(30) { 30 } else { 14 };
     match state.db.daily_stats(days, now_secs()) {
         Ok(stats) => render(StatsPage {
+            ui: Ui::from_headers(&headers),
             days,
             active_svg: crate::stats::bar_chart_svg(
                 &stats.series,
                 |day| day.active_players,
                 "#0098ED",
-                "aktivních hráčů",
+                Lang::from_headers(&headers).texts().chart_active,
             ),
             new_svg: crate::stats::bar_chart_svg(
                 &stats.series,
                 |day| day.new_accounts,
                 "#2ecc71",
-                "nových účtů",
+                Lang::from_headers(&headers).texts().chart_new,
             ),
             distinct_active: stats.distinct_active_players,
             new_total: stats.series.iter().map(|day| day.new_accounts).sum(),

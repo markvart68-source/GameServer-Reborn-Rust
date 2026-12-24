@@ -1,10 +1,10 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Players{% endblock %}
+{% block title %}{{ ui.t.nav_players }}{% endblock %}
 {% block content %}
-<h1>Players</h1>
-<p id="stats">Loading…</p>
+<h1>{{ ui.t.nav_players }}</h1>
+<p id="stats">{{ ui.t.loading }}</p>
 <table class="dash-table"><thead><tr>
-<th>Username</th><th>UserId</th><th>MayhemId</th><th>Seconds active</th><th>Visiting</th>
+<th>{{ ui.t.col_username }}</th><th>UserId</th><th>MayhemId</th><th>{{ ui.t.col_seconds_active }}</th><th>{{ ui.t.col_visiting }}</th>
 </tr></thead><tbody id="players-table"></tbody></table>
 {% endblock %}
 {% block scripts %}

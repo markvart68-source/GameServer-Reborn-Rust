@@ -1,14 +1,14 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Logs{% endblock %}
+{% block title %}{{ ui.t.nav_logs }}{% endblock %}
 {% block content %}
-<h1>Logs</h1>
+<h1>{{ ui.t.nav_logs }}</h1>
 <div class="dash-row">
-  <label><input type="checkbox" id="log-autoscroll" checked> Autoscroll</label>
-  <label><input type="checkbox" id="log-autorefresh" checked onchange="toggleStream(this.checked)"> Live stream</label>
-  <button onclick="clearLogs()">Clear logs</button>
+  <label><input type="checkbox" id="log-autoscroll" checked> {{ ui.t.autoscroll }}</label>
+  <label><input type="checkbox" id="log-autorefresh" checked onchange="toggleStream(this.checked)"> {{ ui.t.live_stream }}</label>
+  <button onclick="clearLogs()">{{ ui.t.clear_logs }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
-<pre class="dash-pre" id="log-view">Loading…</pre>
+<pre class="dash-pre" id="log-view">{{ ui.t.loading }}</pre>
 {% endblock %}
 {% block scripts %}
 <script>

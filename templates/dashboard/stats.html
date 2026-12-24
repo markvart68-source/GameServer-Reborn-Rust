@@ -1,29 +1,25 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Statistiky{% endblock %}
+{% block title %}{{ ui.t.nav_stats }}{% endblock %}
 {% block content %}
-<h1>Statistiky</h1>
-<p>Aktivní hráči (různí hráči s úspěšným přihlášením do hry
-v daný den, z přehledu přihlášení) a nové účty (datum vzniku
-účtu). Dny jsou v UTC, grafy se generují na serveru jako SVG.</p>
+<h1>{{ ui.t.nav_stats }}</h1>
+<p>{{ ui.t.stats_intro }}</p>
 <div class="dash-row">
-  <span>Období:</span>
-  <a href="/dashboard/stats?days=14">14 dní</a>
-  <a href="/dashboard/stats?days=30">30 dní</a>
-  <span>(zobrazeno posledních {{ days }} dní)</span>
+  <span>{{ ui.t.period }}</span>
+  <a href="/dashboard/stats?days=14">{{ ui.t.days_14 }}</a>
+  <a href="/dashboard/stats?days=30">{{ ui.t.days_30 }}</a>
+  <span>({{ ui.t.shown_last }} {{ days }} {{ ui.t.days_word }})</span>
 </div>
 <table class="dash-table">
-  <tr><th>Připojení hráči právě teď</th><td>{{ online }}</td></tr>
-  <tr><th>Aktivní hráči za období (různí)</th><td>{{ distinct_active }}</td></tr>
-  <tr><th>Nové účty za období</th><td>{{ new_total }}</td></tr>
-  <tr><th>Účtů celkem</th><td>{{ total_users }}</td></tr>
+  <tr><th>{{ ui.t.online_now }}</th><td>{{ online }}</td></tr>
+  <tr><th>{{ ui.t.active_period }}</th><td>{{ distinct_active }}</td></tr>
+  <tr><th>{{ ui.t.new_period }}</th><td>{{ new_total }}</td></tr>
+  <tr><th>{{ ui.t.total_accounts }}</th><td>{{ total_users }}</td></tr>
 </table>
 {% if unknown_created > 0 %}
-<p>Poznámka: {{ unknown_created }} starších účtů nemá zaznamenané
-datum vzniku (zaznamenává se od této verze), takže se do nových
-účtů nepočítají.</p>
+<p>{{ ui.t.unknown_note_before }} {{ unknown_created }} {{ ui.t.unknown_note_after }}</p>
 {% endif %}
-<h2>Aktivní hráči za den</h2>
+<h2>{{ ui.t.active_per_day }}</h2>
 {{ active_svg|safe }}
-<h2>Nové účty za den</h2>
+<h2>{{ ui.t.new_per_day }}</h2>
 {{ new_svg|safe }}
 {% endblock %}

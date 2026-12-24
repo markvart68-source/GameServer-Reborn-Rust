@@ -396,7 +396,7 @@ async fn upload_town(
             }
         };
         match write_town_file(&path, &bytes) {
-            Ok(()) => (StatusCode::OK, "Town uploaded").into_response(),
+            Ok(_backup) => (StatusCode::OK, "Town uploaded").into_response(),
             Err(response) => response,
         }
     })

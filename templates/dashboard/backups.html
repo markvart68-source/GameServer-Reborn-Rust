@@ -1,15 +1,13 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Backups{% endblock %}
+{% block title %}{{ ui.t.nav_backups }}{% endblock %}
 {% block content %}
-<h1>Backups</h1>
-<p>Backups of the data directory (including the database) are created
-automatically and can be created, restored and deleted via the API.
-Existing backups are listed below.</p>
+<h1>{{ ui.t.nav_backups }}</h1>
+<p>{{ ui.t.backups_intro }}</p>
 <div class="dash-row">
-  <button onclick="createBackup()">Create backup</button>
+  <button onclick="createBackup()">{{ ui.t.create_backup }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
-<pre class="dash-pre" id="list">Loading…</pre>
+<pre class="dash-pre" id="list">{{ ui.t.loading }}</pre>
 {% endblock %}
 {% block scripts %}
 <script>

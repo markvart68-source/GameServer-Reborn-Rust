@@ -232,6 +232,17 @@ async fn user_cookie(app: &AppService, email: &str) -> String {
     response.cookie_pair("userToken")
 }
 
+/// Platné město pro import (protobuf LandMessage jako export
+/// z originálu); import neplatné soubory odmítá.
+fn valid_town(id: &str) -> Vec<u8> {
+    use prost::Message;
+    crate::proto::data::LandMessage {
+        id: Some(id.to_owned()),
+        ..Default::default()
+    }
+    .encode_to_vec()
+}
+
 fn multipart_body(fields: &[(&str, &str)], town: Option<&[u8]>) -> (String, Vec<u8>) {
     let boundary = "----gsr-dashboard-test-boundary";
     let mut body = Vec::new();
@@ -333,15 +344,16 @@ async fn admin_login_session_and_logout() {
     .await;
     assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 
+    // Výchozí jazyk dashboardu je čeština (cookie dash_lang).
     for (path, heading) in [
-        ("/dashboard", "<h1>General</h1>"),
+        ("/dashboard", "<h1>Přehled</h1>"),
         ("/dashboard/event", "<h1>Event</h1>"),
-        ("/dashboard/users", "<h1>Users</h1>"),
-        ("/dashboard/players", "<h1>Players</h1>"),
-        ("/dashboard/savefiles", "<h1>Savefiles</h1>"),
-        ("/dashboard/backups", "<h1>Backups</h1>"),
-        ("/dashboard/config", "<h1>Configuration</h1>"),
-        ("/dashboard/logs", "<h1>Logs</h1>"),
+        ("/dashboard/users", "<h1>Uživatelé</h1>"),
+        ("/dashboard/players", "<h1>Hráči</h1>"),
+        ("/dashboard/savefiles", "<h1>Uložená města</h1>"),
+        ("/dashboard/backups", "<h1>Zálohy</h1>"),
+        ("/dashboard/config", "<h1>Konfigurace</h1>"),
+        ("/dashboard/logs", "<h1>Logy</h1>"),
         ("/dashboard/security", "<h1>Zabezpečení</h1>"),
     ] {
         let response = call(
@@ -651,8 +663,8 @@ async fn admin_api_users_savefiles_config_and_logs() {
     assert_eq!(body["data"][0]["UserName"], "Homer2");
     assert_eq!(body["data"][0]["DonutCount"], 777);
 
-    let (content_type, multipart) =
-        multipart_body(&[("mayhemId", "222")], Some(b"marge-uploaded-town"));
+    let marge_town = valid_town("222");
+    let (content_type, multipart) = multipart_body(&[("mayhemId", "222")], Some(&marge_town));
     let response = call(
         &fx.app,
         "POST",
@@ -675,7 +687,7 @@ async fn admin_api_users_savefiles_config_and_logs() {
     )
     .await;
     assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.body, b"marge-uploaded-town");
+    assert_eq!(response.body, marge_town);
 
     let response = call(
         &fx.app,
@@ -866,7 +878,8 @@ async fn user_dashboard_account_and_town_flow() {
     assert_eq!(body["username"], "LisaSimpson");
     assert_eq!(body["email"], "lisa2@example.test");
 
-    let (content_type, multipart) = multipart_body(&[], Some(b"lisa-town-bytes"));
+    let lisa_town = valid_town("lisa");
+    let (content_type, multipart) = multipart_body(&[], Some(&lisa_town));
     let response = call(
         &fx.app,
         "POST",
@@ -889,7 +902,7 @@ async fn user_dashboard_account_and_town_flow() {
     )
     .await;
     assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.body, b"lisa-town-bytes");
+    assert_eq!(response.body, lisa_town);
 
     let response = call_json(&fx.app, "POST", "/userdash/api/logout", &auth, json!({})).await;
     assert_eq!(response.text(), "Logged you out");
@@ -1680,4 +1693,227 @@ async fn dashboard_stats_api_and_page() {
     assert!(text.contains("posledních 30 dní"), "{text}");
     let response = call(&fx.app, "GET", "/dashboard/stats", &[], Body::empty()).await;
     assert!(!response.text().contains("<h1>Statistiky</h1>"));
+}
+
+#[tokio::test]
+async fn dashboard_language_and_theme_cookies() {
+    let fx = fixture();
+
+    // Bez cookies: čeština a automatický vzhled (podle systému),
+    // přepínače jazyka i vzhledu jsou na login/setup stránce.
+    let response = call(&fx.app, "GET", "/dashboard", &[], Body::empty()).await;
+    let body = response.text();
+    assert!(
+        body.contains(r#"<html lang="cs" data-theme="auto">"#),
+        "{body}"
+    );
+    assert!(body.contains("Vytvořit admin účet"), "{body}");
+    assert!(body.contains(r#"id="dash-lang""#), "{body}");
+    assert!(body.contains(r#"id="dash-theme""#), "{body}");
+    assert!(body.contains("Automaticky"), "{body}");
+
+    // Angličtina + tmavý režim přes cookies.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard",
+        &[("cookie", "dash_lang=en; dash_theme=dark")],
+        Body::empty(),
+    )
+    .await;
+    let body = response.text();
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="dark">"#),
+        "{body}"
+    );
+    assert!(body.contains("Create admin account"), "{body}");
+    assert!(
+        body.contains(r#"<option value="en" selected>English</option>"#),
+        "{body}"
+    );
+
+    // Neplatné hodnoty cookies padají zpět na češtinu/auto.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard",
+        &[("cookie", "dash_lang=de; dash_theme=blue")],
+        Body::empty(),
+    )
+    .await;
+    assert!(
+        response
+            .text()
+            .contains(r#"<html lang="cs" data-theme="auto">"#),
+        "{}",
+        response.text()
+    );
+
+    // Přihlášený admin: menu a hlavní stránky česky výchozí,
+    // anglicky s cookie; vzhled se promítá do data-theme.
+    let cookie = admin_cookie(&fx.app).await;
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/savefiles",
+        &[("cookie", cookie.as_str())],
+        Body::empty(),
+    )
+    .await;
+    let body = response.text();
+    assert!(body.contains("<h1>Uložená města</h1>"), "{body}");
+    assert!(body.contains("Import města z originálu"), "{body}");
+    assert!(body.contains("Odhlásit se"), "{body}");
+
+    let en_cookie = format!("{cookie}; dash_lang=en; dash_theme=light");
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/savefiles",
+        &[("cookie", en_cookie.as_str())],
+        Body::empty(),
+    )
+    .await;
+    let body = response.text();
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="light">"#),
+        "{body}"
+    );
+    assert!(body.contains("<h1>Savefiles</h1>"), "{body}");
+    assert!(body.contains("Import a town from the original"), "{body}");
+    assert!(body.contains("Logout"), "{body}");
+    // Dynamická tlačítka v tabulce jdou přes JS objekt T.
+    assert!(body.contains(r#"importTown: "Import town""#), "{body}");
+
+    // Průvodce prvním spuštěním se překládá taky.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard",
+        &[("cookie", en_cookie.as_str())],
+        Body::empty(),
+    )
+    .await;
+    let body = response.text();
+    assert!(body.contains("First-run guide"), "{body}");
+    assert!(body.contains("Admin account created"), "{body}");
+
+    // CSS: proměnné + světlý režim + prefers-color-scheme pro auto.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/assets/dashboard.css",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let css = response.text();
+    assert!(css.contains("--bg:"), "chybí CSS proměnné");
+    assert!(css.contains(r#":root[data-theme="light"]"#), "{css}");
+    assert!(
+        css.contains("@media (prefers-color-scheme: light)"),
+        "{css}"
+    );
+    assert!(css.contains(r#":root[data-theme="auto"]"#), "{css}");
+}
+
+#[tokio::test]
+async fn town_import_validates_and_backs_up_original() {
+    let fx = fixture();
+    let cookie = admin_cookie(&fx.app).await;
+    let land_path = fx.dir.join("data").join("111").join("111.land");
+    assert_eq!(std::fs::read(&land_path).unwrap(), b"homer-town");
+
+    // Neplatný soubor: 400 a původní město beze změny, bez zálohy.
+    let (content_type, multipart) =
+        multipart_body(&[("mayhemId", "111")], Some(b"tohle-neni-landmessage!!"));
+    let response = call(
+        &fx.app,
+        "POST",
+        "/dashboard/api/savefiles/upload",
+        &[
+            ("cookie", cookie.as_str()),
+            ("content-type", content_type.as_str()),
+        ],
+        multipart,
+    )
+    .await;
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+    assert_eq!(response.text(), "Invalid town file");
+    assert_eq!(std::fs::read(&land_path).unwrap(), b"homer-town");
+
+    // Prázdný soubor se odmítne taky.
+    let (content_type, multipart) = multipart_body(&[("mayhemId", "111")], Some(b""));
+    let response = call(
+        &fx.app,
+        "POST",
+        "/dashboard/api/savefiles/upload",
+        &[
+            ("cookie", cookie.as_str()),
+            ("content-type", content_type.as_str()),
+        ],
+        multipart,
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(std::fs::read(&land_path).unwrap(), b"homer-town");
+
+    // Platný import: přepíše město a původní zálohuje vedle něj.
+    let new_town = valid_town("111-imported");
+    let (content_type, multipart) = multipart_body(&[("mayhemId", "111")], Some(&new_town));
+    let response = call(
+        &fx.app,
+        "POST",
+        "/dashboard/api/savefiles/upload",
+        &[
+            ("cookie", cookie.as_str()),
+            ("content-type", content_type.as_str()),
+        ],
+        multipart,
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(response.text(), "Town uploaded");
+    assert_eq!(std::fs::read(&land_path).unwrap(), new_town);
+    let backups: Vec<_> = std::fs::read_dir(land_path.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().contains(".land.bak-"))
+                .unwrap_or(false)
+        })
+        .collect();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!(std::fs::read(&backups[0]).unwrap(), b"homer-town");
+
+    // User dashboard import sdílí validaci: neplatný soubor
+    // odmítne a město hráče nezmění.
+    let user = user_cookie(&fx.app, "homer@example.test").await;
+    let (content_type, multipart) = multipart_body(&[], Some(b"neplatne-mesto!!"));
+    let response = call(
+        &fx.app,
+        "POST",
+        "/userdash/api/uploadTown",
+        &[
+            ("cookie", user.as_str()),
+            ("content-type", content_type.as_str()),
+        ],
+        multipart,
+    )
+    .await;
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+    assert_eq!(std::fs::read(&land_path).unwrap(), new_town);
 }

@@ -1,27 +1,28 @@
 <!DOCTYPE html>
-<html lang="cs">
+<html lang="{{ ui.lang }}" data-theme="{{ ui.theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dashboard | Přihlášení</title>
+<title>Dashboard | {{ ui.t.login_title }}</title>
 <link rel="stylesheet" href="/dashboard/assets/dashboard.css">
 </head>
 <body>
 <main class="content-container"><div class="content-wrapper">
 <h1>Server Admin</h1>
+{% include "dashboard/prefs.html" %}
 <form id="login-form">
-  <label for="email">E-mail</label>
+  <label for="email">{{ ui.t.email }}</label>
   <input type="email" id="email" name="email" autocomplete="username" required>
-  <label for="password">Heslo</label>
+  <label for="password">{{ ui.t.password }}</label>
   <input type="password" id="password" name="password" autocomplete="current-password" required>
-  <button type="submit">Přihlásit se</button>
+  <button type="submit">{{ ui.t.login_btn }}</button>
   <p id="msg" role="alert"></p>
 </form>
 <form id="totp-form" hidden>
-  <p>Zadejte 6místný kód z autentizační aplikace, nebo záložní kód.</p>
-  <label for="code">Ověřovací kód</label>
+  <p>{{ ui.t.totp_prompt }}</p>
+  <label for="code">{{ ui.t.verify_code }}</label>
   <input type="text" id="code" name="code" autocomplete="one-time-code" inputmode="numeric" required>
-  <button type="submit">Ověřit</button>
+  <button type="submit">{{ ui.t.verify_btn }}</button>
   <p id="totp-msg" role="alert"></p>
 </form>
 </div></main>

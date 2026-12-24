@@ -1,39 +1,35 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Hromadné akce{% endblock %}
+{% block title %}{{ ui.t.nav_bulk }}{% endblock %}
 {% block content %}
-<h1>Hromadné akce</h1>
-<p>Akce pro všechny hráče, nebo pro vybrané (MayhemId oddělená
-čárkou, mezerou, nebo novým řádkem). Každá akce vyžaduje
-potvrzení, zapíše se do audit logu a výsledek ukáže, kolika
-hráčů se dotkla a u kterých selhala.</p>
+<h1>{{ ui.t.nav_bulk }}</h1>
+<p>{{ ui.t.bulk_intro }}</p>
 
-<h2>Donuty</h2>
+<h2>{{ ui.t.donuts }}</h2>
 <div class="dash-row">
   <select id="donut-action">
-    <option value="add">Přidat</option>
-    <option value="remove">Odebrat</option>
-    <option value="set">Nastavit</option>
+    <option value="add">{{ ui.t.add }}</option>
+    <option value="remove">{{ ui.t.remove }}</option>
+    <option value="set">{{ ui.t.set }}</option>
   </select>
-  <input id="donut-amount" type="number" min="0" step="1" placeholder="Počet donutů">
+  <input id="donut-amount" type="number" min="0" step="1" placeholder="{{ ui.t.donut_amount_ph }}">
   <select id="donut-scope" onchange="toggleIds('donut')">
-    <option value="all">Všem hráčům</option>
-    <option value="selected">Vybraným hráčům</option>
+    <option value="all">{{ ui.t.scope_all }}</option>
+    <option value="selected">{{ ui.t.scope_selected }}</option>
   </select>
-  <button onclick="bulkDonuts()">Provést</button>
+  <button onclick="bulkDonuts()">{{ ui.t.do_btn }}</button>
 </div>
 <div class="dash-row" id="donut-ids-row" style="display:none">
   <textarea id="donut-ids" rows="3" cols="60" placeholder="MayhemId, MayhemId, …"></textarea>
 </div>
 
-<h2>Reset timerů</h2>
-<p>Reset denních friend timerů (stejný jako Reset timers
-u jednotlivého hráče v Savefiles).</p>
+<h2>{{ ui.t.timer_reset_title }}</h2>
+<p>{{ ui.t.timer_reset_intro }}</p>
 <div class="dash-row">
   <select id="timer-scope" onchange="toggleIds('timer')">
-    <option value="all">Všem hráčům</option>
-    <option value="selected">Vybraným hráčům</option>
+    <option value="all">{{ ui.t.scope_all }}</option>
+    <option value="selected">{{ ui.t.scope_selected }}</option>
   </select>
-  <button onclick="bulkTimers()">Resetovat timery</button>
+  <button onclick="bulkTimers()">{{ ui.t.reset_timers }}</button>
 </div>
 <div class="dash-row" id="timer-ids-row" style="display:none">
   <textarea id="timer-ids" rows="3" cols="60" placeholder="MayhemId, MayhemId, …"></textarea>

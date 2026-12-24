@@ -1,0 +1,22 @@
+<div class="dash-prefs">
+  <label>{{ ui.t.language }}
+    <select id="dash-lang" onchange="setDashPref('dash_lang', this.value)">
+      <option value="cs"{% if ui.lang == "cs" %} selected{% endif %}>Čeština</option>
+      <option value="en"{% if ui.lang == "en" %} selected{% endif %}>English</option>
+    </select>
+  </label>
+  <label>{{ ui.t.theme }}
+    <select id="dash-theme" onchange="setDashPref('dash_theme', this.value)">
+      <option value="auto"{% if ui.theme == "auto" %} selected{% endif %}>{{ ui.t.theme_auto }}</option>
+      <option value="light"{% if ui.theme == "light" %} selected{% endif %}>{{ ui.t.theme_light }}</option>
+      <option value="dark"{% if ui.theme == "dark" %} selected{% endif %}>{{ ui.t.theme_dark }}</option>
+    </select>
+  </label>
+</div>
+<script>
+function setDashPref(name, value){
+  document.cookie = name + '=' + value + '; Path=/; Max-Age=31536000; SameSite=Lax';
+  try { localStorage.setItem(name, value); } catch(e) {}
+  location.reload();
+}
+</script>

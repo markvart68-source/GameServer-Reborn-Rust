@@ -17,8 +17,14 @@ Email: <strong id="email">Loading…</strong></p>
 </div>
 <div class="dash-row">
   <a href="/userdash/api/exportTown">Export town</a>
-  <label>Import town <input type="file" onchange="uploadTown(this)"></label>
+  <label>Import town <input type="file" accept=".land" onchange="uploadTown(this)"></label>
 </div>
+<p>Importing a town from the original server: export it there first
+(Export town), then pick the exported .land file here. The file is
+validated before saving – an invalid file is rejected and your
+current town stays unchanged; before overwriting, the current town
+is backed up next to it as &lt;file&gt;.bak-&lt;time&gt;. Do not be
+in the game while importing.</p>
 <div class="dash-row">
   <button onclick="logout()">Logout</button>
   <button onclick="deleteAccount()">Delete account</button>
@@ -64,6 +70,7 @@ async function changeEmail(){
 }
 async function uploadTown(input){
   if (!input.files.length) return;
+  if (!confirm('Import town from ' + input.files[0].name + '? Your current town will be backed up first.')) { input.value = ''; return; }
   const form = new FormData(); form.append('town', input.files[0]);
   const res = await fetch('/userdash/api/uploadTown', {method:'POST', body: form});
   msg(await res.text());

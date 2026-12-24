@@ -17,6 +17,7 @@ pub mod connect;
 pub mod currency;
 pub mod dashboard;
 pub mod dashboard_api;
+pub mod dashboard_ui;
 pub mod dlc;
 pub mod event;
 pub mod friends;

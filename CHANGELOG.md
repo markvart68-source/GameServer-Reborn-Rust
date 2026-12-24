@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Pohodlí dashboardu: čeština/angličtina v admin dashboardu
+  (přepínač v menu, cookie `dash_lang`, výchozí čeština;
+  přeložené menu, nadpisy, tlačítka, hlavní popisky a úvodní
+  texty všech admin stránek včetně login/setup, průvodce
+  prvním spuštěním a hlavní dynamická tlačítka v tabulkách;
+  odpovědi API, názvy config klíčů, obsah logů/auditu a některé
+  JS hlášky zůstávají nepřeložené) a světlý/tmavý režim
+  (přepínač, cookie `dash_theme`, CSS proměnné; výchozí
+  automaticky podle `prefers-color-scheme`). Import města
+  z originálu jedním kliknutím v sekci Uložená města
+  u vybraného hráče (i v user dashboardu pro vlastní město)
+  s návodem: soubor `.land` se před uložením ověří jako platný
+  `LandMessage` (max. 50 MiB, neplatný se odmítne a původní
+  město zůstane), původní město se zálohuje vedle něj jako
+  `<soubor>.bak-<čas>` a zápis je atomický.
+
 - Hráči: uvítací donuty (`welcome_donuts`, výchozí `0` =
   vypnuto; jednou při vytvoření účtu přes connect i userdash
   signup, navíc ke `starting_donuts`, přes `currency_store`),

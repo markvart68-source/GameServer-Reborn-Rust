@@ -1,17 +1,18 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Savefiles{% endblock %}
+{% block title %}{{ ui.t.nav_savefiles }}{% endblock %}
 {% block content %}
-<h1>Savefiles</h1>
+<h1>{{ ui.t.nav_savefiles }}</h1>
+<p>{{ ui.t.savefiles_intro }}</p>
 <div class="dash-row">
-  <input id="query" type="search" placeholder="Search">
-  <button onclick="loadSavefiles(1)">Search</button>
-  <button onclick="loadSavefiles(page-1)">← Prev</button>
+  <input id="query" type="search" placeholder="{{ ui.t.search }}">
+  <button onclick="loadSavefiles(1)">{{ ui.t.search }}</button>
+  <button onclick="loadSavefiles(page-1)">{{ ui.t.prev }}</button>
   <span id="page-label"></span>
-  <button onclick="loadSavefiles(page+1)">Next →</button>
+  <button onclick="loadSavefiles(page+1)">{{ ui.t.next }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
 <table class="dash-table"><thead><tr>
-<th>UserName</th><th>UserEmail</th><th>MayhemId</th><th>Donuts</th><th></th>
+<th>UserName</th><th>UserEmail</th><th>MayhemId</th><th>{{ ui.t.col_donuts }}</th><th></th>
 </tr></thead><tbody id="body"></tbody></table>
 {% endblock %}
 {% block scripts %}
@@ -22,16 +23,16 @@ async function loadSavefiles(p){
   const r = await api('/dashboard/api/savefiles/get', {method:'POST', body: JSON.stringify({
     page, pageSize: 10, query: document.getElementById('query').value})});
   if (!r.ok) { document.getElementById('msg').textContent = r.text; return; }
-  document.getElementById('page-label').textContent = 'Page ' + page;
+  document.getElementById('page-label').textContent = T.page + ' ' + page;
   document.getElementById('body').innerHTML = r.data.data.map(u => `<tr>
     <td>${esc(u.UserName)}</td><td>${esc(u.UserEmail)}</td><td>${esc(u.MayhemId)}</td>
     <td>${esc(u.DonutCount)}</td>
     <td>
-      <button onclick="setDonuts('${esc(u.MayhemId)}')">Set donuts</button>
-      <a href="/dashboard/api/savefiles/export?mayhemId=${encodeURIComponent(u.MayhemId)}">Export town</a>
-      <label>Upload town <input type="file" onchange="uploadTown('${esc(u.MayhemId)}', this)"></label>
-      <button onclick="resetTimers('${esc(u.MayhemId)}')">Reset timers</button>
-      <button onclick="deleteTown('${esc(u.MayhemId)}')">Delete town</button>
+      <button onclick="setDonuts('${esc(u.MayhemId)}')">${T.setDonuts}</button>
+      <a href="/dashboard/api/savefiles/export?mayhemId=${encodeURIComponent(u.MayhemId)}">${T.exportTown}</a>
+      <label>${T.importTown} <input type="file" accept=".land" onchange="uploadTown('${esc(u.MayhemId)}', this)"></label>
+      <button onclick="resetTimers('${esc(u.MayhemId)}')">${T.resetTimers}</button>
+      <button onclick="deleteTown('${esc(u.MayhemId)}')">${T.deleteTown}</button>
     </td></tr>`).join('');
 }
 async function setDonuts(mayhemId){
@@ -43,6 +44,7 @@ async function setDonuts(mayhemId){
 }
 async function uploadTown(mayhemId, input){
   if (!input.files.length) return;
+  if (!confirm(T.importTownConfirm + ' ' + mayhemId + ' (' + input.files[0].name + ')?')) { input.value = ''; return; }
   const form = new FormData();
   form.append('mayhemId', mayhemId);
   form.append('town', input.files[0]);
@@ -54,7 +56,7 @@ async function resetTimers(mayhemId){
   document.getElementById('msg').textContent = res.ok ? 'Timers reset' : 'Reset failed (' + res.status + ')';
 }
 async function deleteTown(mayhemId){
-  if (!confirm('Delete town of ' + mayhemId + '?')) return;
+  if (!confirm(T.deleteTownConfirm + ' ' + mayhemId + '?')) return;
   const r = await api('/dashboard/api/savefiles/delete?mayhemId=' + encodeURIComponent(mayhemId),
     {method:'POST', body:'{}'});
   document.getElementById('msg').textContent = r.text; loadSavefiles(page);
