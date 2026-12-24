@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.0-alpha.12 — 2026-12-24
+
 - **Barevná konzole**: řádky živé konzole v dashboardu i
   terminálového výstupu serveru jsou barevné podle kategorie –
   zelená = běžné zprávy, které lze ignorovat, žlutá =
