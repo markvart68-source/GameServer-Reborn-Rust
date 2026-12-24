@@ -1079,7 +1079,7 @@ fn current_totp_code(secret_base32: &str) -> String {
         .with_step_duration(30)
         .with_secret(secret)
         .with_account_name(ADMIN_EMAIL)
-        .with_issuer(Some("GameServer-Reborn"))
+        .with_issuer(Some("Project Eden"))
         .build()
         .unwrap();
     totp.generate_current().to_string()

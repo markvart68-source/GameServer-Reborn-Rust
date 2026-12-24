@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Přejmenování na Project Eden** (původně GameServer-Reborn-Rust):
+  binárka `project-eden`, launcher `Project-Eden.exe`, balíčky
+  `Project-Eden-<verze>-...`, repozitář `markvart68-source/Project-Eden`.
+  Config klíče, `GSR_*` env proměnné i datové formáty zůstávají
+  kompatibilní; autoupdater zvládne i staré názvy binárek/balíčků.
+
 - Discord Rich Presence (volitelné, výchozí vypnuto):
   `discord_presence_enabled = true` + `discord_app_id` (ID
   vlastní aplikace z Discord Developer Portal, její název se

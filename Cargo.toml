@@ -1,13 +1,13 @@
 [package]
-name = "gameserver-reborn"
+name = "project-eden"
 version = "0.1.0-alpha.3"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-only"
-description = "Vlastní Rust verze GameServer-Reborn (soukromý server pro The Simpsons: Tapped Out) bez Node.js"
+description = "Project Eden – soukromý server pro The Simpsons: Tapped Out v Rustu (původně GameServer-Reborn-Rust, vlastní verze StormFusions/GameServer-Reborn) bez Node.js"
 
 [[bin]]
-name = "gameserver-reborn"
+name = "project-eden"
 path = "src/main.rs"
 
 [dependencies]

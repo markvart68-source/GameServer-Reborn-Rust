@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 /// Minimální délka admin hesla.
 pub const MIN_PASSWORD_LEN: usize = 10;
 /// Issuer v otpauth URI / autentizační aplikaci.
-pub const TOTP_ISSUER: &str = "GameServer-Reborn";
+pub const TOTP_ISSUER: &str = "Project Eden";
 /// Počet vygenerovaných záložních kódů.
 pub const RECOVERY_CODE_COUNT: usize = 8;
 /// Platnost pozvánkového odkazu pro nový účet (7 dní).

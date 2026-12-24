@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spouštěč GameServer-Reborn (Rust) pro Ubuntu / Linux.
+# Spouštěč Project Eden (Rust) pro Ubuntu / Linux.
 # Použití:  chmod +x start-ubuntu.sh && ./start-ubuntu.sh
 # Volitelně: LISTEN_PORT=4242 ./start-ubuntu.sh
 set -euo pipefail
@@ -13,10 +13,13 @@ if [ -f "$HOME/.cargo/env" ]; then
 fi
 
 BIN=""
-if [ -x "./gameserver-reborn" ]; then
+if [ -x "./project-eden" ]; then
+    BIN="./project-eden"
+elif [ -x "./target/release/project-eden" ]; then
+    BIN="./target/release/project-eden"
+elif [ -x "./gameserver-reborn" ]; then
+    # Starý název binárky před přejmenováním na Project Eden.
     BIN="./gameserver-reborn"
-elif [ -x "./target/release/gameserver-reborn" ]; then
-    BIN="./target/release/gameserver-reborn"
 else
     if ! command -v cargo >/dev/null 2>&1; then
         echo "Chybí Rust toolchain (cargo). Nainstaluj ho příkazem:" >&2
@@ -26,10 +29,10 @@ else
     fi
     echo "Sestavuji release verzi (první build může chvíli trvat)…"
     cargo build --release
-    BIN="./target/release/gameserver-reborn"
+    BIN="./target/release/project-eden"
 fi
 
-echo "Spouštím GameServer-Reborn…"
+echo "Spouštím Project Eden…"
 echo "Dashboard: http://localhost:${LISTEN_PORT:-4242}/dashboard"
 echo "Ukončení: Ctrl+C"
 exec "$BIN" "$@"

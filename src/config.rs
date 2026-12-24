@@ -327,7 +327,7 @@ impl Default for Config {
             rate_limit_code_email_per_10_minutes: 5,
             rate_limit_code_ip_per_10_minutes: 20,
             status_page_enabled: true,
-            server_name: "GameServer-Reborn".to_owned(),
+            server_name: "Project Eden".to_owned(),
             whitelist_enabled: false,
             welcome_donuts: 0,
             daily_reward_donuts: 0,
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(c.rate_limit_code_email_per_10_minutes, 5);
         assert_eq!(c.rate_limit_code_ip_per_10_minutes, 20);
         assert!(c.status_page_enabled);
-        assert_eq!(c.server_name, "GameServer-Reborn");
+        assert_eq!(c.server_name, "Project Eden");
         assert!(!c.whitelist_enabled);
         assert_eq!(c.welcome_donuts, 0);
         assert_eq!(c.daily_reward_donuts, 0);

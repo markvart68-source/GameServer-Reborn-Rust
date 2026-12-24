@@ -10,10 +10,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
-use gameserver_reborn::app::{AppState, service};
-use gameserver_reborn::config::Config;
-use gameserver_reborn::db::Database;
-use gameserver_reborn::session::{CLEANUP_INTERVAL, SessionManager};
+use project_eden::app::{AppState, service};
+use project_eden::config::Config;
+use project_eden::db::Database;
+use project_eden::session::{CLEANUP_INTERVAL, SessionManager};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -24,16 +24,16 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::load_or_create(&config_path)
         .with_context(|| format!("konfigurace {}", config_path.display()))?;
 
-    gameserver_reborn::logging::init(config.verbose);
+    project_eden::logging::init(config.verbose);
 
     // HTTPS se ověří hned na začátku: chybný/chybějící
     // certifikát při zapnutém https_enabled znamená chybu
     // startu, ne tichý běh jen přes HTTP.
-    let https_config = gameserver_reborn::tls::https_server_config(&config)
+    let https_config = project_eden::tls::https_server_config(&config)
         .context("HTTPS konfigurace (https_enabled/https_cert_path/https_key_path)")?;
 
     // Úklid .old binárky po předchozí automatické aktualizaci.
-    gameserver_reborn::updater::cleanup_old_binary();
+    project_eden::updater::cleanup_old_binary();
 
     // DLC složka musí existovat, aby do ní šlo rovnou nahrát DLC
     // soubory (originál ji nechával vytvořit ručně podle README).
@@ -79,15 +79,15 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("neplatná adresa {}:{}", config.ip, config.listen_port))?;
     let state = AppState::new(config, db, sessions).with_config_path(config_path);
     spawn_backup_scheduler(state.clone());
-    gameserver_reborn::event_schedule::spawn_scheduler(state.clone());
-    gameserver_reborn::updater::spawn_startup_check(state.clone());
+    project_eden::event_schedule::spawn_scheduler(state.clone());
+    project_eden::updater::spawn_startup_check(state.clone());
     // Volitelný Discord Rich Presence (výchozí vypnutý; běží
     // v pozadí a jeho selhání server nikdy neovlivní).
-    gameserver_reborn::discord_presence::spawn(state.clone());
+    project_eden::discord_presence::spawn(state.clone());
     // Kanál, kterým updater po instalaci vyžádá graceful shutdown;
     // novou binárku pak spustí kód níže po ukončení serveru.
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    gameserver_reborn::updater::register_shutdown(shutdown_tx);
+    project_eden::updater::register_shutdown(shutdown_tx);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -127,7 +127,7 @@ async fn main() -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal(shutdown_rx.clone()));
     match (https_listener, https_config) {
         (Some(https_listener), Some(https_config)) => {
-            let https_server = gameserver_reborn::tls::serve_https(
+            let https_server = project_eden::tls::serve_https(
                 https_listener,
                 https_config,
                 app_service,
@@ -144,7 +144,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Restart po automatické aktualizaci: spusť novou binárku
     // se stejnými argumenty (port je už uvolněný).
-    if let Some(exe) = gameserver_reborn::updater::take_pending_restart() {
+    if let Some(exe) = project_eden::updater::take_pending_restart() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         tracing::info!(exe = %exe.display(), "spouštím aktualizovanou verzi serveru");
         std::process::Command::new(&exe)
@@ -241,7 +241,7 @@ async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
     match result {
         Ok(Ok(backup)) => {
             tracing::info!(backup = %backup.name, "automatická záloha hotová");
-            gameserver_reborn::backup_remote::spawn_after_backup_created(
+            project_eden::backup_remote::spawn_after_backup_created(
                 &state,
                 "system",
                 "system",
@@ -250,7 +250,7 @@ async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
         }
         Ok(Err(err)) => {
             tracing::error!(%err, "automatická záloha selhala");
-            gameserver_reborn::backup_remote::report_backup_failure(
+            project_eden::backup_remote::report_backup_failure(
                 &state,
                 "system",
                 "system",
@@ -260,7 +260,7 @@ async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
         }
         Err(err) => {
             tracing::error!(%err, "backup task selhal");
-            gameserver_reborn::backup_remote::report_backup_failure(
+            project_eden::backup_remote::report_backup_failure(
                 &state,
                 "system",
                 "system",

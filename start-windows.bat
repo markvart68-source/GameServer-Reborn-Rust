@@ -1,5 +1,5 @@
 @echo off
-rem Spoustec GameServer-Reborn (Rust) pro Windows.
+rem Spoustec Project Eden (Rust) pro Windows.
 rem Staci dvojklik. Pri prvnim spusteni se server sestavi (vyzaduje Rust
 rem toolchain z https://rustup.rs a Visual Studio Build Tools).
 setlocal
@@ -8,8 +8,9 @@ cd /d "%~dp0"
 if not defined LISTEN_PORT set LISTEN_PORT=4242
 
 set "BIN="
-if exist "gameserver-reborn.exe" set "BIN=gameserver-reborn.exe"
-if not defined BIN if exist "target\release\gameserver-reborn.exe" set "BIN=target\release\gameserver-reborn.exe"
+if exist "project-eden.exe" set "BIN=project-eden.exe"
+if not defined BIN if exist "target\release\project-eden.exe" set "BIN=target\release\project-eden.exe"
+if not defined BIN if exist "gameserver-reborn.exe" set "BIN=gameserver-reborn.exe"
 
 if not defined BIN (
     where cargo >nul 2>nul
@@ -26,10 +27,10 @@ if not defined BIN (
         pause
         exit /b 1
     )
-    set "BIN=target\release\gameserver-reborn.exe"
+    set "BIN=target\release\project-eden.exe"
 )
 
-echo Spoustim GameServer-Reborn...
+echo Spoustim Project Eden...
 echo Dashboard: http://localhost:%LISTEN_PORT%/dashboard
 echo Admin klic najdes po prvnim startu v config.toml ^(admin_key^).
 echo Ukonceni: Ctrl+C

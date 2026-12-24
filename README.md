@@ -1,6 +1,7 @@
-# GameServer-Reborn-Rust
+# Project Eden
 
-Vlastní verze projektu [StormFusions/GameServer-Reborn](https://github.com/StormFusions/GameServer-Reborn)
+Soukromý server pro The Simpsons™: Tapped Out v Rustu. Projekt se původně
+jmenoval **GameServer-Reborn-Rust** a je vlastní verzí projektu [StormFusions/GameServer-Reborn](https://github.com/StormFusions/GameServer-Reborn)
 (soukromý server pro The Simpsons™: Tapped Out) přepsaná do **Rustu bez Node.js**.
 Původní projekt i tato verze jsou pod licencí **GPL-3.0** (viz `LICENSE`).
 
@@ -36,14 +37,14 @@ SMTP/TSTO není ověřené živě.
 
 ### Windows
 
-Dvojklik na **`GameServer-Reborn.exe`** (spouštěč s ikonou čokoládového
+Dvojklik na **`Project-Eden.exe`** (spouštěč s ikonou čokoládového
 donutu, zdrojáky v `launcher/`) nebo na **`start-windows.bat`**. Při prvním
 spuštění server sestaví (vyžaduje Rust toolchain z
 [rustup.rs](https://rustup.rs) a Visual Studio Build Tools), pak ho rovnou
 spustí a otevře dashboard http://localhost:4242/dashboard v prohlížeči.
 Spouštěč sám sestavíš příkazem
 `cargo build --release --manifest-path launcher/Cargo.toml`
-(výsledek `launcher/target/release/GameServer-Reborn.exe` zkopíruj do kořene projektu).
+(výsledek `launcher/target/release/Project-Eden.exe` zkopíruj do kořene projektu).
 
 ### Ubuntu / Linux
 
@@ -54,7 +55,7 @@ chmod +x setup-ubuntu.sh start-ubuntu.sh
 ```
 
 Pro běh na pozadí jako systemd služba (start po rebootu) je připravený
-`deploy/gameserver-reborn.service` – návod k instalaci je v hlavičce souboru.
+`deploy/project-eden.service` – návod k instalaci je v hlavičce souboru.
 
 ### Ručně
 
@@ -62,7 +63,7 @@ Potřebuješ Rust toolchain (stable, edition 2024):
 
 ```sh
 cargo build --release
-./target/release/gameserver-reborn
+./target/release/project-eden
 # nebo vývojově: cargo run --release
 ```
 
@@ -378,7 +379,7 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
 - **Veřejná status stránka** na `/status` (jednoduché HTML),
   strojově čitelná varianta na `/status.json`, případně
   `/status?format=json`. Ukazuje název serveru
-  (`server_name` v `config.toml`, výchozí `GameServer-Reborn`),
+  (`server_name` v `config.toml`, výchozí `Project Eden`),
   online/offline stav, počet připojených hráčů, verzi serveru
   a uptime. Neobsahuje žádná citlivá data (žádné e-maily,
   klíče ani cesty) a nedotazuje se databáze, takže server
@@ -716,7 +717,7 @@ update_channel = "stable"  # "stable" | "alpha"
   pre-release (alpha/beta/rc). Dokud vycházejí jen alpha verze,
   je pro aktualizace potřeba kanál `alpha`.
 - Aktualizace se stahují vždy jen z oficiálního repozitáře
-  `markvart68-source/GameServer-Reborn-Rust`, který je pevně
+  `markvart68-source/Project-Eden`, který je pevně
   zadrátovaný v kódu a v konfiguraci nejde změnit.
 - Repozitář je **veřejný**, takže aktualizace fungují bez
   jakéhokoli GitHub tokenu – uživatel nic nenastavuje.

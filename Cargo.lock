@@ -830,50 +830,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gameserver-reborn"
-version = "0.1.0-alpha.3"
-dependencies = [
- "anyhow",
- "argon2",
- "askama",
- "axum",
- "base64 0.23.1",
- "flate2",
- "futures-core",
- "hyper",
- "hyper-util",
- "jsonwebtoken",
- "lettre",
- "metrics",
- "metrics-exporter-prometheus",
- "prost",
- "prost-build",
- "prost-reflect",
- "protoc-bin-vendored",
- "qrcode",
- "rand",
- "reqwest",
- "rusqlite",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "toml",
- "totp-rs",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zip",
-]
-
-[[package]]
 name = "generator"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1789,6 +1745,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "project-eden"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "askama",
+ "axum",
+ "base64 0.23.1",
+ "flate2",
+ "futures-core",
+ "hyper",
+ "hyper-util",
+ "jsonwebtoken",
+ "lettre",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "prost",
+ "prost-build",
+ "prost-reflect",
+ "protoc-bin-vendored",
+ "qrcode",
+ "rand",
+ "reqwest",
+ "rusqlite",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "totp-rs",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zip",
 ]
 
 [[package]]

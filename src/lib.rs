@@ -1,4 +1,6 @@
-//! GameServer-Reborn v Rustu – vlastní verze projektu
+//! Project Eden – soukromý TSTO server v Rustu.
+//!
+//! Původně GameServer-Reborn-Rust, vlastní verze projektu
 //! [StormFusions/GameServer-Reborn](https://github.com/StormFusions/GameServer-Reborn)
 //! (GPL-3.0) bez Node.js.
 //!

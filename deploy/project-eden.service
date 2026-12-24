@@ -1,0 +1,36 @@
+# systemd služba pro Ubuntu – server poběží na pozadí a nastartuje po rebootu.
+#
+# Instalace (uprav cesty a uživatele podle svého systému):
+#   sudo cp deploy/project-eden.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now project-eden
+#   systemctl status project-eden
+#   journalctl -u project-eden -f
+[Unit]
+Description=Project Eden (TSTO server, Rust)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Uživatel, pod kterým server běží (neměl by to být root).
+User=gameserver
+Group=gameserver
+# Adresář projektu – obsahuje config.toml, data/, configs/, directions/.
+WorkingDirectory=/opt/Project-Eden
+ExecStart=/opt/Project-Eden/target/release/project-eden
+Restart=on-failure
+RestartSec=5
+# Volitelné přepisy konfigurace:
+#Environment=LISTEN_PORT=4242
+#Environment=GSR_ADMIN_KEY=sem-dej-silny-klic
+
+# Zpřísnění oprávnění procesu.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/Project-Eden
+
+[Install]
+WantedBy=multi-user.target

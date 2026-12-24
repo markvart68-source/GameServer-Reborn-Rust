@@ -31,7 +31,7 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Oficiální repozitář s releasy. Záměrně pevně v kódu a ne
 /// v konfiguraci – aktualizace se stahují vždy jen z našich zdrojů.
-pub const UPDATE_REPO: &str = "markvart68-source/GameServer-Reborn-Rust";
+pub const UPDATE_REPO: &str = "markvart68-source/Project-Eden";
 
 /// Maximální velikost staženého balíčku (ochrana před nesmyslnou odpovědí).
 const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
@@ -399,7 +399,7 @@ fn github_client() -> Result<reqwest::Client, UpdateError> {
         "2022-11-28".parse().expect("hlavička"),
     );
     Ok(reqwest::Client::builder()
-        .user_agent(format!("gameserver-reborn/{CURRENT_VERSION}"))
+        .user_agent(format!("project-eden/{CURRENT_VERSION}"))
         .default_headers(headers)
         .timeout(std::time::Duration::from_secs(60))
         .build()?)
@@ -560,8 +560,13 @@ async fn install(state: &AppState, update: &AvailableUpdate) -> Result<(), Updat
     let server_binary = staged
         .iter()
         .find(|p| {
-            p.file_name()
-                .is_some_and(|n| n == "gameserver-reborn" || n == "gameserver-reborn.exe")
+            p.file_name().is_some_and(|n| {
+                n == "project-eden"
+                    || n == "project-eden.exe"
+                    // Starý název binárky před přejmenováním.
+                    || n == "gameserver-reborn"
+                    || n == "gameserver-reborn.exe"
+            })
         })
         .cloned()
         .ok_or_else(|| UpdateError::Other("v balíčku chybí binárka serveru".to_owned()))?;
@@ -595,12 +600,18 @@ async fn install(state: &AppState, update: &AvailableUpdate) -> Result<(), Updat
     let exe = std::env::current_exe()?;
     replace_binary(&server_binary, &exe)?;
     if cfg!(windows)
-        && let Some(launcher) = staged
-            .iter()
-            .find(|p| p.file_name().is_some_and(|n| n == "GameServer-Reborn.exe"))
+        && let Some(launcher) = staged.iter().find(|p| {
+            p.file_name()
+                .is_some_and(|n| n == "Project-Eden.exe" || n == "GameServer-Reborn.exe")
+        })
         && let Some(dir) = exe.parent()
     {
-        let target = dir.join("GameServer-Reborn.exe");
+        // Aktualizuj launcher pod názvem, který už vedle serveru je.
+        let target = if dir.join("Project-Eden.exe").exists() {
+            dir.join("Project-Eden.exe")
+        } else {
+            dir.join("GameServer-Reborn.exe")
+        };
         if target.exists()
             && let Err(err) = replace_binary(launcher, &target)
         {
@@ -650,9 +661,15 @@ async fn download_asset(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, 
 /// – configy, skripty, README – se při aktualizaci nemění).
 fn wanted_binaries() -> &'static [&'static str] {
     if cfg!(windows) {
-        &["gameserver-reborn.exe", "GameServer-Reborn.exe"]
+        &[
+            "project-eden.exe",
+            "Project-Eden.exe",
+            // Staré názvy před přejmenováním na Project Eden.
+            "gameserver-reborn.exe",
+            "GameServer-Reborn.exe",
+        ]
     } else {
-        &["gameserver-reborn"]
+        &["project-eden", "gameserver-reborn"]
     }
 }
 
@@ -754,7 +771,7 @@ fn replace_binary(staged: &Path, target: &Path) -> Result<(), UpdateError> {
         let dir = target
             .parent()
             .ok_or_else(|| UpdateError::Other("binárka nemá adresář".to_owned()))?;
-        let tmp = dir.join(".gameserver-reborn.update");
+        let tmp = dir.join(".project-eden.update");
         std::fs::copy(staged, &tmp)?;
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;

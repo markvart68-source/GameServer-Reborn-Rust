@@ -25,7 +25,7 @@ COPY directions ./directions
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
     cargo build --release --locked \
-    && cp target/release/gameserver-reborn /usr/local/bin/gameserver-reborn
+    && cp target/release/project-eden /usr/local/bin/project-eden
 
 # --- Runtime ---
 # Stejný Debian release jako builder (viz výše), jinak glibc mismatch.
@@ -37,7 +37,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --home-dir /app --shell /usr/sbin/nologin gameserver
 
-COPY --from=builder /usr/local/bin/gameserver-reborn ./gameserver-reborn
+COPY --from=builder /usr/local/bin/project-eden ./project-eden
 COPY configs ./configs
 COPY directions ./directions
 COPY dlc/README.txt ./dlc/README.txt
@@ -58,4 +58,4 @@ ENV LISTEN_PORT=4242
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${LISTEN_PORT}/health" || exit 1
 
-ENTRYPOINT ["./gameserver-reborn"]
+ENTRYPOINT ["./project-eden"]

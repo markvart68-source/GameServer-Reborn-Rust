@@ -2,11 +2,11 @@
 name = "gameserver-launcher"
 version = "0.1.0-alpha.3"
 edition = "2024"
-description = "Windows spouštěč GameServer-Reborn s ikonou čokoládového donutu"
+description = "Windows spouštěč Project Eden s ikonou čokoládového donutu"
 license = "GPL-3.0-only"
 
 [[bin]]
-name = "GameServer-Reborn"
+name = "Project-Eden"
 path = "src/main.rs"
 
 [build-dependencies]

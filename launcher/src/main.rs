@@ -1,7 +1,7 @@
-//! Windows spouštěč GameServer-Reborn (ikona čokoládového donutu).
+//! Windows spouštěč Project Eden (ikona čokoládového donutu).
 //!
 //! Chování jako `start-windows.bat`, jen jako `.exe`:
-//! 1. Najde `gameserver-reborn.exe` vedle sebe, případně
+//! 1. Najde `project-eden.exe` (nebo starý `gameserver-reborn.exe`) vedle sebe, případně
 //!    v `target\release\`. Když chybí, sestaví server přes
 //!    `cargo build --release`.
 //! 2. Spustí server ve stejném adresáři (config.toml, data/ …),
@@ -12,8 +12,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
 use std::time::Duration;
 
-fn server_candidates(dir: &Path) -> [PathBuf; 2] {
+fn server_candidates(dir: &Path) -> [PathBuf; 4] {
     [
+        dir.join("project-eden.exe"),
+        dir.join("target").join("release").join("project-eden.exe"),
+        // Starý název binárky před přejmenováním na Project Eden.
         dir.join("gameserver-reborn.exe"),
         dir.join("target").join("release").join("gameserver-reborn.exe"),
     ]
@@ -37,7 +40,7 @@ fn build_server(dir: &Path) -> Result<PathBuf, String> {
     if !status.success() {
         return Err("Build serveru selhal, viz výpis výše.".to_string());
     }
-    find_server(dir).ok_or_else(|| "Build proběhl, ale gameserver-reborn.exe se nenašel.".to_string())
+    find_server(dir).ok_or_else(|| "Build proběhl, ale project-eden.exe se nenašel.".to_string())
 }
 
 fn open_dashboard(port: &str) {
@@ -91,7 +94,7 @@ fn run() -> Result<ExitCode, String> {
     };
 
     let port = std::env::var("LISTEN_PORT").unwrap_or_else(|_| "4242".to_string());
-    println!("Spouštím GameServer-Reborn…");
+    println!("Spouštím Project Eden…");
     println!("Dashboard: http://localhost:{port}/dashboard");
     println!("Admin klíč najdeš po prvním startu v config.toml (admin_key).");
     println!("Ukončení: Ctrl+C");

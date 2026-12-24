@@ -1,4 +1,4 @@
-# GameServer-Reborn-Rust – ukázková konfigurace.
+# Project Eden – ukázková konfigurace (původně GameServer-Reborn-Rust).
 # Zkopíruj jako config.toml a uprav. Klíče odpovídají config.json originálu
 # (setup.js), jen jsou v snake_case. Každou hodnotu lze přepsat proměnnou
 # prostředí (např. GSR_LISTEN_PORT, GSR_ADMIN_KEY), port i přes LISTEN_PORT.
@@ -124,7 +124,7 @@ rate_limit_code_ip_per_10_minutes = 20
 # verze a uptime, bez citlivých dat. false = endpoint vrací 404.
 status_page_enabled = true
 # Název serveru zobrazený na status stránce.
-server_name = "GameServer-Reborn"
+server_name = "Project Eden"
 # Whitelist režim: false (výchozí) = do hry se přihlásí každý
 # hráč jako dosud. true = přes connect se přihlásí jen hráči,
 # které admin přidal na whitelist (dashboard Users, tlačítko
