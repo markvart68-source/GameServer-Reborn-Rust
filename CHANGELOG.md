@@ -9,6 +9,9 @@
 - Docker: `Dockerfile` (multi-stage, neprivilegovaný uživatel,
   healthcheck) a `docker-compose.yml` s volumes pro data, dlc,
   backups a config.toml – `docker compose up -d --build`.
+  Builder i runtime jsou pinované na Debian trixie
+  (`rust:1-slim-trixie` + `debian:trixie-slim`); s bookworm
+  runtime binárka padala na chybějící verzi glibc.
 - GitHub Actions CI (fmt, clippy, testy při pushi na main a v PR)
   a automatické release: po pushi tagu `v*` se sami zkompilují
   Windows/Ubuntu balíčky a publikuje GitHub Release.

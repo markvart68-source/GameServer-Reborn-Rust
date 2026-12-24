@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1
 
 # --- Build ---
-FROM rust:1-slim AS builder
+# Obě fáze jsou záměrně pinované na stejný Debian release (trixie):
+# nepinovaný rust:1-slim se posouvá s novými Debian releasy a binárka
+# z něj pak v starším runtime spadne na chybějící verzi glibc
+# (např. GLIBC_2.38 not found v bookwormu s glibc 2.36).
+FROM rust:1-slim-trixie AS builder
 WORKDIR /build
 
 # Závislosti pro build (prost-build používá vendored protoc,
@@ -24,7 +28,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/gameserver-reborn /usr/local/bin/gameserver-reborn
 
 # --- Runtime ---
-FROM debian:bookworm-slim
+# Stejný Debian release jako builder (viz výše), jinak glibc mismatch.
+FROM debian:trixie-slim
 WORKDIR /app
 
 RUN apt-get update \
