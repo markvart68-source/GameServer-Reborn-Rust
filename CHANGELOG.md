@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.4 — 2026-12-24
 
 - **Přejmenování na Project Eden** (původně GameServer-Reborn-Rust):
   binárka `project-eden`, launcher `Project-Eden.exe`, balíčky
