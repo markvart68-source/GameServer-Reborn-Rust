@@ -11,7 +11,7 @@
 //! stejnou proměnnou čte i dashboard API.
 
 use std::collections::VecDeque;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -129,8 +129,61 @@ pub struct ConsoleLine {
     pub seq: u64,
     /// Úroveň malými písmeny: error/warn/info/debug/trace.
     pub level: String,
+    /// Barevná kategorie řádku pro konzoli i terminál:
+    /// `error` (červená), `warn` (žlutá), `friends` (modrá,
+    /// zprávy o přátelích), `info` (zelená, běžné zprávy,
+    /// které lze ignorovat) a `other` (bílá, zbytek včetně
+    /// debug/trace). Starší klienti pole prostě ignorují.
+    pub category: String,
     /// Hotový text řádku včetně časové značky (UTC).
     pub text: String,
+}
+
+/// Zařadí log řádek do barevné kategorie. Priorita:
+/// error > warn > friends > info > other (bílá).
+/// Přátelé se poznají podle targetu (moduly friends /
+/// invitations / friend_visits) i podle textu zprávy,
+/// protože target je součástí hotového řádku.
+pub fn console_category(level: &str, text: &str) -> &'static str {
+    match level {
+        "error" => return "error",
+        "warn" => return "warn",
+        "info" => {}
+        // debug/trace i cokoli neznámého je „zbytek“ – bílá.
+        _ => return "other",
+    }
+    let lower = text.to_lowercase();
+    const FRIEND_MARKERS: &[&str] = &[
+        "friend",
+        "přátel",
+        "přítele",
+        "přítel",
+        "::invitations",
+        "invitefriend",
+    ];
+    if FRIEND_MARKERS.iter().any(|marker| lower.contains(marker)) {
+        "friends"
+    } else {
+        "info"
+    }
+}
+
+/// ANSI kód barvy kategorie pro terminálový výstup.
+fn category_ansi(category: &str) -> &'static str {
+    match category {
+        "error" => "\x1b[31m",   // červená
+        "warn" => "\x1b[33m",    // žlutá
+        "friends" => "\x1b[94m", // světle modrá (čitelná na tmavém pozadí)
+        "info" => "\x1b[32m",    // zelená
+        _ => "\x1b[37m",         // bílá (ostatní)
+    }
+}
+
+/// Barvy v terminálu jen na skutečný TTY a bez `NO_COLOR`
+/// (https://no-color.org) / `TERM=dumb`; přesměrovaný
+/// výstup do souboru či pipe zůstane čistý text.
+fn terminal_colors_enabled(is_tty: bool, no_color: bool, term: Option<&str>) -> bool {
+    is_tty && !no_color && term != Some("dumb")
 }
 
 struct ConsoleInner {
@@ -175,9 +228,11 @@ impl ConsoleHub {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let category = console_category(level, &text).to_owned();
             let line = ConsoleLine {
                 seq: inner.next_seq,
                 level: level.to_owned(),
+                category,
                 text,
             };
             inner.next_seq += 1;
@@ -265,33 +320,62 @@ struct ConsoleLayer {
     hub: Arc<ConsoleHub>,
 }
 
+/// Převede tracing event na (úroveň, jeden textový řádek);
+/// sdílí živá konzole i terminálový výstup, aby oba
+/// ukazovaly totéž včetně barevné kategorie.
+fn format_event(event: &Event<'_>) -> (&'static str, String) {
+    let metadata = event.metadata();
+    let mut visitor = ConsoleVisitor::default();
+    event.record(&mut visitor);
+    let level = match *metadata.level() {
+        Level::ERROR => "error",
+        Level::WARN => "warn",
+        Level::INFO => "info",
+        Level::DEBUG => "debug",
+        Level::TRACE => "trace",
+    };
+    let mut text = format!(
+        "{} {:>5} {}: {}",
+        format_utc_now(),
+        level.to_uppercase(),
+        metadata.target(),
+        visitor.message
+    );
+    if !visitor.fields.is_empty() {
+        text.push(' ');
+        text.push_str(&visitor.fields.join(" "));
+    }
+    // Jeden event = jeden řádek, i kdyby zpráva obsahovala
+    // zalomení (jinak by se rozbil filtr i zobrazení).
+    (level, text.replace(['\r', '\n'], " "))
+}
+
 impl<S: Subscriber> Layer<S> for ConsoleLayer {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-        let metadata = event.metadata();
-        let mut visitor = ConsoleVisitor::default();
-        event.record(&mut visitor);
-        let level = match *metadata.level() {
-            Level::ERROR => "error",
-            Level::WARN => "warn",
-            Level::INFO => "info",
-            Level::DEBUG => "debug",
-            Level::TRACE => "trace",
-        };
-        let mut text = format!(
-            "{} {:>5} {}: {}",
-            format_utc_now(),
-            level.to_uppercase(),
-            metadata.target(),
-            visitor.message
-        );
-        if !visitor.fields.is_empty() {
-            text.push(' ');
-            text.push_str(&visitor.fields.join(" "));
-        }
-        // Jeden event = jeden řádek, i kdyby zpráva obsahovala
-        // zalomení (jinak by se rozbil filtr i zobrazení).
-        let text = text.replace(['\r', '\n'], " ");
+        let (level, text) = format_event(event);
         self.hub.publish(level, text);
+    }
+}
+
+/// Terminálový výstup ve stejném tvaru jako živá konzole,
+/// obarvený podle kategorie (zelená info / žlutá varování /
+/// modrá přátelé / červená chyby / bílá ostatní). Barvy
+/// jen na TTY a bez `NO_COLOR`; JSON režim je bez barev.
+struct TerminalLayer {
+    colors: bool,
+}
+
+impl<S: Subscriber> Layer<S> for TerminalLayer {
+    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+        let (level, text) = format_event(event);
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        if self.colors {
+            let ansi = category_ansi(console_category(level, &text));
+            let _ = writeln!(out, "{ansi}{text}\x1b[0m");
+        } else {
+            let _ = writeln!(out, "{text}");
+        }
     }
 }
 
@@ -362,12 +446,13 @@ pub fn init(verbose: bool) {
             .with(tracing_subscriber::fmt::layer().json().with_filter(filter))
             .init();
     } else {
+        let colors = terminal_colors_enabled(
+            std::io::stdout().is_terminal(),
+            std::env::var_os("NO_COLOR").is_some(),
+            std::env::var("TERM").ok().as_deref(),
+        );
         registry
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .compact()
-                    .with_filter(filter),
-            )
+            .with(TerminalLayer { colors }.with_filter(filter))
             .init();
     }
 }
@@ -490,7 +575,10 @@ mod tests {
             "{}",
             snapshot[0].text
         );
+        assert_eq!(snapshot[0].category, "info");
         assert_eq!(snapshot[1].level, "warn");
+        assert_eq!(snapshot[1].category, "warn");
+        assert_eq!(snapshot[2].category, "error");
         assert!(!snapshot[1].text.contains('\n'), "{}", snapshot[1].text);
         assert_eq!(snapshot[2].level, "error");
         assert!(
@@ -501,5 +589,47 @@ mod tests {
         // Časová značka UTC na začátku řádku.
         assert!(snapshot[0].text.ends_with('Z') || snapshot[0].text.contains("T"));
         assert_eq!(&snapshot[0].text[4..5], "-");
+    }
+
+    #[test]
+    fn console_category_priority_and_friends() {
+        // Priorita error > warn > friends > info > other.
+        assert_eq!(console_category("error", "friends selhalo"), "error");
+        assert_eq!(console_category("warn", "přátelé pozor"), "warn");
+        // Přátelé podle textu i targetu v řádku.
+        assert_eq!(
+            console_category("info", "INFO x::routes::friends: odesílám friendData"),
+            "friends"
+        );
+        assert_eq!(
+            console_category("info", "žádost o přátelství vytvořena"),
+            "friends"
+        );
+        assert_eq!(
+            console_category("info", "INFO x::routes::invitations: pozvánka přijata"),
+            "friends"
+        );
+        assert_eq!(console_category("info", "server naslouchá"), "info");
+        // Zbytek (debug/trace) je bílá kategorie.
+        assert_eq!(console_category("debug", "friend detail"), "other");
+        assert_eq!(console_category("trace", "detail"), "other");
+        // Pozvánka admina do dashboardu není friends zpráva.
+        assert_eq!(
+            console_category("info", "pozvánka do dashboardu vytvořena"),
+            "info"
+        );
+    }
+
+    #[test]
+    fn terminal_colors_respect_no_color_and_tty() {
+        assert!(terminal_colors_enabled(true, false, Some("xterm")));
+        assert!(!terminal_colors_enabled(false, false, Some("xterm")));
+        assert!(!terminal_colors_enabled(true, true, Some("xterm")));
+        assert!(!terminal_colors_enabled(true, false, Some("dumb")));
+        assert_eq!(category_ansi("info"), "\x1b[32m");
+        assert_eq!(category_ansi("warn"), "\x1b[33m");
+        assert_eq!(category_ansi("friends"), "\x1b[94m");
+        assert_eq!(category_ansi("error"), "\x1b[31m");
+        assert_eq!(category_ansi("other"), "\x1b[37m");
     }
 }

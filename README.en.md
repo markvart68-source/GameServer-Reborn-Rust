@@ -177,8 +177,16 @@ The **live console** in the admin dashboard (`/dashboard/console`,
 a signed-in account of any role) shows the same output in real time
 over SSE (`GET /dashboard/api/console/stream`): the last 500 lines
 from the in-memory ring buffer on connect, then new lines as they
-appear. It has a level filter (errors / warnings and errors / info
-and above), text search, pause, auto-scroll and clearing the view
+appear. Lines are colored by category (the legend sits right
+above the console): green = routine messages that can be
+ignored, yellow = warnings, blue = friends (requests,
+friendData, visits), red = errors and failures, white =
+everything else (debug/trace; a dark, readable equivalent in
+light mode). The server's terminal output uses the same colors
+(ANSI only on a TTY, `NO_COLOR` disables them; `latest.log`
+and JSON output stay uncolored). It has a level filter (errors /
+warnings and errors / info and above / friends only), text
+search, pause, auto-scroll and clearing the view
 (in the browser only; the log file is unchanged). There is no
 command input – server actions are buttons in the dashboard. A slow
 client misses lines (the console tells it so); logging and the

@@ -2036,6 +2036,11 @@ async fn live_console_page_and_sse_stream() {
     assert!(page.contains("console-view"), "{page}");
     assert!(page.contains("/dashboard/api/console/stream"), "{page}");
     assert!(page.contains("Vymazat zobrazení"), "{page}");
+    // Barevné kategorie: legenda + filtr jen přátelé.
+    assert!(page.contains("Jen přátelé"), "{page}");
+    assert!(page.contains("zelená – běžné, lze ignorovat"), "{page}");
+    assert!(page.contains("modrá – přátelé"), "{page}");
+    assert!(page.contains("bílá – ostatní"), "{page}");
 
     // Anglická varianta přes cookie dash_lang.
     let en_cookie = format!("{cookie}; dash_lang=en");
@@ -2095,6 +2100,9 @@ async fn live_console_page_and_sse_stream() {
     publisher.abort();
     assert!(received.contains("\"level\":\"info\""), "{received}");
     assert!(received.contains("\"level\":\"warn\""), "{received}");
+    // SSE payload nese i barevnou kategorii řádku.
+    assert!(received.contains("\"category\":\"info\""), "{received}");
+    assert!(received.contains("\"category\":\"warn\""), "{received}");
 }
 
 fn multipart_avatar(bytes: &[u8]) -> (String, Vec<u8>) {

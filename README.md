@@ -169,8 +169,16 @@ na `.1` (originál ho mazal).
 přihlášený účet libovolné role) ukazuje tentýž výstup
 v reálném čase přes SSE (`GET /dashboard/api/console/stream`):
 při připojení posledních 500 řádků z ring bufferu v paměti,
-pak nové řádky hned, jak vzniknou. Umí filtr podle úrovně
-(chyby / varování a chyby / info a výše), hledání v textu,
+pak nové řádky hned, jak vzniknou. Řádky jsou barevné podle
+kategorie (legenda je přímo nad konzolí): zelená = běžné
+zprávy, které lze ignorovat, žlutá = varování, modrá =
+přátelé (žádosti, friendData, návštěvy), červená = chyby
+a selhání, bílá = ostatní (debug/trace; ve světlém režimu
+tmavý ekvivalent). Stejné barvy má i terminálový výstup
+serveru (ANSI jen na TTY, `NO_COLOR` je vypne; `latest.log`
+a JSON výstup zůstávají bez barev). Umí filtr podle úrovně
+(chyby / varování a chyby / info a výše / jen přátelé),
+hledání v textu,
 pauzu, automatické posouvání a vymazání zobrazení (jen
 v prohlížeči, log soubor se nemění). Příkazový vstup nemá –
 akce serveru jsou tlačítka v dashboardu. Pomalý klient

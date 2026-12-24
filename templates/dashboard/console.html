@@ -9,6 +9,7 @@
     <option value="error">{{ ui.t.console_level_error }}</option>
     <option value="warn">{{ ui.t.console_level_warn }}</option>
     <option value="info">{{ ui.t.console_level_info }}</option>
+    <option value="friends">{{ ui.t.console_level_friends }}</option>
   </select>
   <input type="search" id="console-search" placeholder="{{ ui.t.console_search_ph }}" oninput="applyFilter()" style="flex:1;min-width:10rem">
   <label><input type="checkbox" id="console-autoscroll" checked> {{ ui.t.autoscroll }}</label>
@@ -16,16 +17,44 @@
   <button onclick="clearView()">{{ ui.t.console_clear_view }}</button>
   <span class="dash-msg" id="console-status"></span>
 </div>
+<div class="console-legend">
+  <span><i class="console-dot cat-info"></i>{{ ui.t.console_legend_info }}</span>
+  <span><i class="console-dot cat-warn"></i>{{ ui.t.console_legend_warn }}</span>
+  <span><i class="console-dot cat-friends"></i>{{ ui.t.console_legend_friends }}</span>
+  <span><i class="console-dot cat-error"></i>{{ ui.t.console_legend_error }}</span>
+  <span><i class="console-dot cat-other"></i>{{ ui.t.console_legend_other }}</span>
+</div>
 <div id="console-view" class="console-view" role="log"></div>
 <style>
   .console-view{background:var(--surface);border:1px solid var(--border);border-radius:var(--border-radius);
     padding:.6rem .75rem;height:65vh;overflow:auto;
     font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem;line-height:1.45}
   .console-line{white-space:pre-wrap;word-break:break-word;padding:.08rem 0;color:var(--text)}
-  .console-line.level-error{color:var(--danger)}
-  .console-line.level-warn{color:var(--warning)}
-  .console-line.level-debug,.console-line.level-trace{color:var(--muted)}
-  .console-line.level-notice{color:var(--faint);font-style:italic}
+  /* Barevné kategorie: zelená = běžné/lze ignorovat, žlutá =
+     varování, modrá = přátelé, červená = chyby, bílá = ostatní
+     (ve světlém režimu tmavý, čitelný ekvivalent bílé). */
+  .console-view,.console-legend{--c-info:#3fb950;--c-warn:#e8c832;--c-friends:#58a6ff;
+    --c-error:#f85149;--c-other:var(--text)}
+  :root[data-theme="light"] .console-view,:root[data-theme="light"] .console-legend{
+    --c-info:#1a7f37;--c-warn:#8a6d00;--c-friends:#0969da;--c-error:#cf222e}
+  @media (prefers-color-scheme:light){
+    :root[data-theme="auto"] .console-view,:root[data-theme="auto"] .console-legend{
+      --c-info:#1a7f37;--c-warn:#8a6d00;--c-friends:#0969da;--c-error:#cf222e}}
+  .console-line.cat-info{color:var(--c-info)}
+  .console-line.cat-warn{color:var(--c-warn)}
+  .console-line.cat-friends{color:var(--c-friends)}
+  .console-line.cat-error{color:var(--c-error)}
+  .console-line.cat-other{color:var(--c-other)}
+  .console-line.level-notice{font-style:italic}
+  .console-legend{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin:.5rem 0;
+    font-size:.85rem;color:var(--muted)}
+  .console-dot{display:inline-block;width:.65rem;height:.65rem;border-radius:50%;
+    margin-right:.35rem;vertical-align:-.05rem}
+  .console-dot.cat-info{background:var(--c-info)}
+  .console-dot.cat-warn{background:var(--c-warn)}
+  .console-dot.cat-friends{background:var(--c-friends)}
+  .console-dot.cat-error{background:var(--c-error)}
+  .console-dot.cat-other{background:var(--c-other);border:1px solid var(--border-strong)}
   @media (max-width:768px){.console-view{height:58vh;font-size:.8rem}}
 </style>
 {% endblock %}
@@ -40,16 +69,27 @@ let pending = [];      // řádky přijaté během pauzy
 let paused = false;
 const LEVELS = {error:0, warn:1, info:2, debug:3, trace:4, notice:2};
 
+function categoryOf(line){
+  if (line.category) return line.category;
+  // Fallback pro starší SSE payload bez kategorie.
+  if (line.level === 'error' || line.level === 'warn') return line.level;
+  if (line.level !== 'info') return 'other';
+  const t = line.text.toLowerCase();
+  return ['friend','přátel','přítele','přítel','::invitations'].some(m => t.includes(m))
+    ? 'friends' : 'info';
+}
 function matches(line){
   const min = document.getElementById('console-level').value;
-  if (min !== 'all' && (LEVELS[line.level] ?? 2) > LEVELS[min]) return false;
+  if (min === 'friends') {
+    if (categoryOf(line) !== 'friends') return false;
+  } else if (min !== 'all' && (LEVELS[line.level] ?? 2) > LEVELS[min]) return false;
   const q = document.getElementById('console-search').value.trim().toLowerCase();
   if (q && !line.text.toLowerCase().includes(q)) return false;
   return true;
 }
 function renderLine(line){
   const div = document.createElement('div');
-  div.className = 'console-line level-' + line.level;
+  div.className = 'console-line level-' + line.level + ' cat-' + categoryOf(line);
   div.textContent = line.text;
   div.style.display = matches(line) ? '' : 'none';
   return div;
@@ -115,7 +155,7 @@ source.onmessage = (e) => {
 source.addEventListener('lagged', (e) => {
   let dropped = '';
   try { dropped = JSON.parse(e.data).dropped; } catch (_) {}
-  appendLine({level:'notice', text:'— {{ ui.t.console_dropped }} ' + dropped + ' —'});
+  appendLine({level:'notice', category:'other', text:'— {{ ui.t.console_dropped }} ' + dropped + ' —'});
 });
 statusEl.textContent = '{{ ui.t.console_waiting }}';
 </script>

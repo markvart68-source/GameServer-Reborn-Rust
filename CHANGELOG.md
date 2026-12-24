@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Barevná konzole**: řádky živé konzole v dashboardu i
+  terminálového výstupu serveru jsou barevné podle kategorie –
+  zelená = běžné zprávy, které lze ignorovat, žlutá =
+  varování, modrá = přátelé, červená = chyby a selhání,
+  bílá = ostatní (debug/trace, ve světlém režimu tmavý
+  ekvivalent). Priorita error > warn > friends > info.
+  Nad konzolí je legenda barev a filtr „Jen přátelé“; SSE
+  payload nově nese pole `category`. Terminál barví jen na
+  TTY a respektuje `NO_COLOR`, `latest.log` i JSON výstup
+  zůstávají bez barev.
+
 ## v0.1.0-alpha.11 — 2026-12-24
 
 - **Windows Firewall se nastaví sám**: při spuštění přes launcher
