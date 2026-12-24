@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.10 — 2026-12-24
 
 - Oprava Windows balíčku: server se teď jmenuje
   `project-eden-server.exe`, protože `project-eden.exe` se na
