@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag verze (např. v0.1.0-alpha.3); prázdné = aktuální ref"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build-ubuntu:
+    name: Build Ubuntu x64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --release
+        run: cargo build --release
+
+      - name: Zabalit balíček
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package/configs package/directions package/dlc package/deploy
+          cp target/release/gameserver-reborn package/
+          chmod +x package/gameserver-reborn
+          cp start-ubuntu.sh setup-ubuntu.sh package/
+          chmod +x package/start-ubuntu.sh package/setup-ubuntu.sh
+          cp deploy/gameserver-reborn.service package/deploy/
+          cp -r configs/. package/configs/
+          cp -r directions/. package/directions/
+          cp dlc/README.txt package/dlc/
+          cp config.example.toml README.md CHANGELOG.md LICENSE package/
+          tar -czf "GameServer-Reborn-${TAG}-ubuntu-x64.tar.gz" -C package .
+          ls -lh "GameServer-Reborn-${TAG}-ubuntu-x64.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-package
+          path: GameServer-Reborn-*-ubuntu-x64.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --release (server)
+        run: cargo build --release
+
+      - name: cargo build --release (launcher s donut ikonou)
+        run: cargo build --release --manifest-path launcher/Cargo.toml
+
+      - name: Zabalit balíček
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force package/configs, package/directions, package/dlc | Out-Null
+          Copy-Item launcher/target/release/GameServer-Reborn.exe package/
+          Copy-Item target/release/gameserver-reborn.exe package/
+          Copy-Item start-windows.bat package/
+          Copy-Item -Recurse configs/* package/configs/
+          Copy-Item -Recurse directions/* package/directions/
+          Copy-Item dlc/README.txt package/dlc/
+          Copy-Item config.example.toml, README.md, CHANGELOG.md, LICENSE package/
+          Compress-Archive -Path package/* -DestinationPath "GameServer-Reborn-$env:TAG-windows-x64.zip"
+          Get-Item "GameServer-Reborn-$env:TAG-windows-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: GameServer-Reborn-*-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publikovat GitHub Release
+    needs: [build-ubuntu, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Stáhnout balíčky
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum GameServer-Reborn-*.zip GameServer-Reborn-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Poznámky k vydání z CHANGELOG
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Sekce "## <tag> ..." až po další "## " nadpis.
+          awk -v tag="$TAG" '
+            $0 ~ "^## " tag "( |$|—|-)" { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            printf 'GameServer-Reborn %s\n\nBalíčky pro Windows a Ubuntu ke stažení níže. Podrobnosti v CHANGELOG.md.\n' "$TAG" > release-notes.md
+          fi
+          cat release-notes.md
+
+      - name: Publikovat release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prerelease=()
+          case "$TAG" in
+            *alpha*|*beta*|*rc*) prerelease=(--prerelease) ;;
+          esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG už existuje – nahrávám assety přes --clobber."
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "GameServer-Reborn $TAG" \
+              --notes-file release-notes.md \
+              "${prerelease[@]}"
+          fi
