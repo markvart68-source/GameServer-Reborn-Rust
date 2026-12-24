@@ -414,6 +414,42 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   a stránka jejich počet poznamená. Stejná data vrací API
   `GET /dashboard/api/stats?days=14|30` (jen admin).
 
+### Uvítací donuty, denní odměna a žebříček hráčů
+
+- **Uvítací donuty**: `welcome_donuts` v `config.toml`
+  (výchozí `0` = vypnuto, chování jako dosud). Při kladné
+  hodnotě se novému hráči jednou při vytvoření účtu – ať už
+  přes connect (nový anonymní/e-mailový účet), nebo přes
+  signup v user dashboardu – přičtou donuty navíc ke
+  `starting_donuts`. Připisuje se přes `currency_store`
+  (`donuts.txt` je zdroj pravdy, `.currency` se
+  synchronizuje) a udělení eviduje tabulka `PlayerRewards`
+  v `users.db`, takže se bonus nikdy nezdvojí. Existující
+  účty bonus zpětně nedostanou.
+- **Denní odměna**: `daily_reward_donuts` v `config.toml`
+  (výchozí `0` = vypnuto). Při kladné hodnotě dostane hráč
+  donuty za první přihlášení v daný den **UTC** – do hry
+  přes connect i do user dashboardu; opakované přihlášení
+  tentýž den (včetně obvyklé dvojice connect auth + token)
+  nic nepřidá. Poslední den odměny (`YYYY-MM-DD`) eviduje
+  tabulka `PlayerRewards` v `users.db` (aditivní tabulka,
+  starší databáze i originální server ji ignorují). Nový
+  hráč může tentýž den dostat uvítací donuty i denní
+  odměnu. Připsání je best-effort: chyba přihlášení ani
+  vytvoření účtu nikdy nezablokuje, jen se zaloguje.
+  Změny obou hodnot platí po restartu; záporná hodnota
+  znamená vypnuto.
+- **Žebříček hráčů** v user dashboardu (`/userdash`, API
+  `GET /userdash/api/leaderboard`, jen pro přihlášené):
+  top 50 hráčů seřazených podle úrovně, zobrazuje se jen
+  jméno a úroveň – žádné e-maily ani MayhemId. Úroveň se
+  čte z land dat (`userData.level`, jinak
+  `friendData.level`); hráč bez uloženého landu nebo bez
+  úrovně v něm se zobrazí se zástupnou úrovní 1.
+  Vypnout jde přes `leaderboard_enabled = false` (sekce se
+  skryje a API vrací `enabled: false` bez dat); výchozí je
+  zapnuto a změna platí po restartu.
+
 ## Provoz (Fáze 5)
 
 - **Zálohy (modul 24):** ZIP adresáře `data/` včetně

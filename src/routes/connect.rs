@@ -179,7 +179,12 @@ fn create_account(
             ..Default::default()
         };
         match state.db.insert_user(&user) {
-            Ok(()) => return Ok(user),
+            Ok(()) => {
+                // Uvítací donuty (config welcome_donuts, výchozí
+                // vypnuto) – jen jednou, best-effort.
+                crate::rewards::grant_welcome_donuts(state, &user);
+                return Ok(user);
+            }
             Err(err) => {
                 tracing::warn!(%err, user_id, "vložení nového uživatele selhalo, zkouším znovu");
             }
@@ -279,6 +284,10 @@ fn login_gate(
         None => {
             track_session(state, headers, user);
             record_login(state, ip, user, method, "ok");
+            // Denní odměna za první přihlášení v daný den UTC
+            // (config daily_reward_donuts, výchozí vypnuto);
+            // opakované auth+token tentýž den nezdvojí.
+            crate::rewards::grant_daily_reward(state, user);
             None
         }
     }

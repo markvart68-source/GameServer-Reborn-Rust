@@ -85,3 +85,16 @@ server_name = "GameServer-Reborn"
 # se nepřihlásí nikdy a jejich session se při banu ukončí.
 # Změna platí po restartu.
 whitelist_enabled = false
+# Uvítací donuty novému hráči: přičtou se jednou při vytvoření
+# účtu (navíc ke starting_donuts), přes donuts.txt/.currency.
+# 0 = vypnuto (výchozí, chování jako dosud).
+welcome_donuts = 0
+# Denní odměna: donuty za první přihlášení hráče v daný den
+# (UTC), do hry přes connect i do user dashboardu; opakované
+# přihlášení tentýž den nic nepřidá. Evidence je v tabulce
+# PlayerRewards v users.db. 0 = vypnuto (výchozí).
+daily_reward_donuts = 0
+# Žebříček hráčů v user dashboardu (jen jméno + úroveň z land
+# dat, žádné e-maily ani MayhemId; bez landu/úrovně se hráč
+# zobrazí s úrovní 1). false = sekce i API bez dat.
+leaderboard_enabled = true

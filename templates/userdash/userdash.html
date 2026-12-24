@@ -24,6 +24,12 @@ Email: <strong id="email">Loading…</strong></p>
   <button onclick="deleteAccount()">Delete account</button>
 </div>
 
+<section id="leaderboard-section" hidden>
+<h2>Leaderboard</h2>
+<table class="dash-table"><thead><tr><th>#</th><th>Player</th><th>Level</th></tr></thead>
+<tbody id="leaderboard"></tbody></table>
+</section>
+
 <h2>Friends</h2>
 <div class="dash-row">
   <input id="friend-search" placeholder="Search username">
@@ -113,6 +119,13 @@ async function removeFriend(friendMayhemId){
   const r = await api('/userdash/api/friends/remove', {method:'POST', body: JSON.stringify({friendMayhemId})});
   msg((r.data && r.data.message) || r.text); loadFriends();
 }
-loadAccount(); loadFriends();
+async function loadLeaderboard(){
+  const r = await api('/userdash/api/leaderboard');
+  if (!r.ok || !r.data || !r.data.enabled) return;
+  document.getElementById('leaderboard-section').hidden = false;
+  document.getElementById('leaderboard').innerHTML =
+    r.data.players.map(p => `<tr><td>${esc(p.rank)}</td><td>${esc(p.username)}</td><td>${esc(p.level)}</td></tr>`).join('');
+}
+loadAccount(); loadFriends(); loadLeaderboard();
 </script>
 {% endblock %}

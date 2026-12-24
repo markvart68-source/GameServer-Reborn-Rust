@@ -27,6 +27,7 @@ pub mod logging;
 pub mod metrics;
 pub mod proto;
 pub mod rate_limit;
+pub mod rewards;
 pub mod routes;
 pub mod session;
 pub mod stats;

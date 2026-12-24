@@ -123,7 +123,12 @@ async fn signup(State(state): State<AppState>, body: Bytes) -> Response {
             ..Default::default()
         };
         match state.db.insert_user(&user) {
-            Ok(()) => (StatusCode::OK, "User created successfully").into_response(),
+            Ok(()) => {
+                // Uvítací donuty (config welcome_donuts, výchozí
+                // vypnuto) – jen jednou, best-effort.
+                crate::rewards::grant_welcome_donuts(&state, &user);
+                (StatusCode::OK, "User created successfully").into_response()
+            }
             Err(err) => {
                 let message = err.to_string();
                 if message.contains("UNIQUE constraint failed") {
@@ -169,6 +174,9 @@ async fn login(State(state): State<AppState>, body: Bytes) -> Response {
                 return (StatusCode::BAD_REQUEST, "Invalid code").into_response();
             }
         }
+        // Denní odměna za první přihlášení v daný den UTC
+        // (config daily_reward_donuts, výchozí vypnuto).
+        crate::rewards::grant_daily_reward(&state, &user);
         let token = user.user_access_token.clone().unwrap_or_default();
         (
             StatusCode::OK,
@@ -408,6 +416,92 @@ async fn export_town(State(state): State<AppState>, headers: HeaderMap) -> Respo
     .await
 }
 
+/// Max. hráčů v žebříčku.
+const LEADERBOARD_LIMIT: usize = 50;
+
+/// Úroveň hráče z land dat: `userData.level`, jinak
+/// `friendData.level`. Když land chybí/nejde dekódovat/úroveň
+/// v něm není, vrací zástupnou úroveň 1 (nové město) – viz
+/// README. Land se jen čte, nikdy nemění.
+fn land_level(state: &AppState, mayhem_id: &str, land_save_path: Option<&str>) -> i64 {
+    use prost::Message;
+    let path = match land_save_path.filter(|p| !p.is_empty()) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => {
+            let safe = mayhem_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            if !safe {
+                return 1;
+            }
+            state
+                .config
+                .data_directory
+                .join(mayhem_id)
+                .join(format!("{mayhem_id}.land"))
+        }
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        return 1;
+    };
+    let Ok(land) = crate::proto::data::LandMessage::decode(bytes.as_slice()) else {
+        return 1;
+    };
+    if let Some(level) = land.user_data.and_then(|u| u.level).filter(|l| *l > 0) {
+        return i64::from(level);
+    }
+    if let Some(level) = land.friend_data.and_then(|f| f.level).filter(|l| *l > 0) {
+        return i64::from(level);
+    }
+    1
+}
+
+/// GET /userdash/api/leaderboard – žebříček hráčů pro user
+/// dashboard: jen jméno + úroveň (žádné e-maily ani MayhemId),
+/// seřazeno podle úrovně sestupně, pak podle jména. Jen pro
+/// přihlášené; při `leaderboard_enabled = false` vrací
+/// `enabled: false` a prázdný seznam (žádná data).
+async fn leaderboard(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    blocking(move || {
+        if user_from_cookie(&state, &headers).is_none() {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        }
+        if !state.config.leaderboard_enabled {
+            return axum::Json(json!({"enabled": false, "players": []})).into_response();
+        }
+        let players = match state.db.leaderboard_players() {
+            Ok(players) => players,
+            Err(err) => {
+                tracing::error!(%err, "žebříček: dotaz na hráče selhal");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+            }
+        };
+        let mut entries: Vec<(String, i64)> = players
+            .iter()
+            .map(|(name, mayhem_id, land_path)| {
+                (
+                    name.clone(),
+                    land_level(&state, mayhem_id, land_path.as_deref()),
+                )
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
+        entries.truncate(LEADERBOARD_LIMIT);
+        let players: Vec<Value> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, (username, level))| {
+                json!({"rank": index + 1, "username": username, "level": level})
+            })
+            .collect();
+        axum::Json(json!({"enabled": true, "players": players})).into_response()
+    })
+    .await
+}
+
 pub fn router() -> Router<AppState> {
     let account_api = Router::new()
         .route("/signup", post(signup))
@@ -415,6 +509,7 @@ pub fn router() -> Router<AppState> {
         .route("/logout", post(logout))
         .route("/sendCode", post(send_code))
         .route("/getAccountInfo", get(get_account_info))
+        .route("/leaderboard", get(leaderboard))
         .route("/changeUsername", post(change_username))
         .route("/changeEmail", post(change_email))
         .route("/deleteAccount", post(delete_account))

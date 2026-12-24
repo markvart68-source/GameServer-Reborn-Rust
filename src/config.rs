@@ -161,6 +161,18 @@ pub struct Config {
     /// Users). Zabanovaní hráči se nepřihlásí nikdy, bez ohledu
     /// na whitelist. Změna platí po restartu.
     pub whitelist_enabled: bool,
+    /// Uvítací donuty pro nového hráče: přičtou se jednou při
+    /// vytvoření účtu (navíc ke `starting_donuts`). 0 (výchozí)
+    /// nebo záporná hodnota = vypnuto, chování jako dosud.
+    pub welcome_donuts: i64,
+    /// Denní odměna: donuty za první přihlášení hráče v daný
+    /// den (UTC), ať už do hry přes connect, nebo do user
+    /// dashboardu. 0 (výchozí) nebo záporná hodnota = vypnuto.
+    pub daily_reward_donuts: i64,
+    /// Žebříček hráčů v user dashboardu (jen jméno + úroveň
+    /// z land dat, žádné e-maily ani MayhemId). Výchozí true;
+    /// false sekci i API žebříčku skryje (bez dat).
+    pub leaderboard_enabled: bool,
 }
 
 impl Default for Config {
@@ -211,6 +223,9 @@ impl Default for Config {
             status_page_enabled: true,
             server_name: "GameServer-Reborn".to_owned(),
             whitelist_enabled: false,
+            welcome_donuts: 0,
+            daily_reward_donuts: 0,
+            leaderboard_enabled: true,
         }
     }
 }
@@ -393,6 +408,15 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_WHITELIST_ENABLED") {
             self.whitelist_enabled = parse_env("GSR_WHITELIST_ENABLED", &v)?;
         }
+        if let Ok(v) = std::env::var("GSR_WELCOME_DONUTS") {
+            self.welcome_donuts = parse_env("GSR_WELCOME_DONUTS", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_DAILY_REWARD_DONUTS") {
+            self.daily_reward_donuts = parse_env("GSR_DAILY_REWARD_DONUTS", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_LEADERBOARD_ENABLED") {
+            self.leaderboard_enabled = parse_env("GSR_LEADERBOARD_ENABLED", &v)?;
+        }
         Ok(())
     }
 }
@@ -427,6 +451,9 @@ mod tests {
         assert!(c.status_page_enabled);
         assert_eq!(c.server_name, "GameServer-Reborn");
         assert!(!c.whitelist_enabled);
+        assert_eq!(c.welcome_donuts, 0);
+        assert_eq!(c.daily_reward_donuts, 0);
+        assert!(c.leaderboard_enabled);
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 

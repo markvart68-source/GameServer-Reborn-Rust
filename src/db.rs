@@ -389,6 +389,10 @@ impl Database {
             "DELETE FROM PlayerAccess WHERE mayhem_id = ?1",
             params![mayhem_id],
         )?;
+        conn.execute(
+            "DELETE FROM PlayerRewards WHERE mayhem_id = ?1",
+            params![mayhem_id],
+        )?;
         Ok(conn.execute(
             "DELETE FROM UserData WHERE MayhemId = ?1",
             params![mayhem_id],
@@ -1197,6 +1201,114 @@ impl Database {
         self.player_access(mayhem_id)
     }
 
+    /// Atomicky si nárokuje uvítací donuty hráče: `true` jen
+    /// při prvním nároku (záznam v `PlayerRewards` vznikne,
+    /// resp. se doplní `welcome_granted_at`), opakovaně `false`.
+    /// Tabulka je aditivní – starší databáze ji nemají a schéma
+    /// ji při otevření doplní, originální server ji ignoruje.
+    pub fn claim_welcome_reward(&self, mayhem_id: &str, now: i64) -> Result<bool, DbError> {
+        let changed = self.lock().execute(
+            "INSERT INTO PlayerRewards (mayhem_id, welcome_granted_at)
+             VALUES (?1, ?2)
+             ON CONFLICT(mayhem_id) DO UPDATE SET welcome_granted_at = ?2
+             WHERE PlayerRewards.welcome_granted_at IS NULL",
+            params![mayhem_id, now],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Uvolní nárok na uvítací donuty (když připsání selhalo),
+    /// aby šly připsat při dalším pokusu.
+    pub fn release_welcome_reward(&self, mayhem_id: &str) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE PlayerRewards SET welcome_granted_at = NULL WHERE mayhem_id = ?1",
+            params![mayhem_id],
+        )?;
+        Ok(())
+    }
+
+    /// Atomicky si nárokuje denní odměnu za den `day`
+    /// (`YYYY-MM-DD`, UTC): `Some(předchozí_den)` při prvním
+    /// nároku daný den (předchozí hodnota pro případné
+    /// uvolnění), `None`, když už hráč dnes (nebo později)
+    /// odměnu nárokoval – opakované přihlášení nezdvojuje.
+    pub fn claim_daily_reward(
+        &self,
+        mayhem_id: &str,
+        day: &str,
+    ) -> Result<Option<Option<String>>, DbError> {
+        let conn = self.lock();
+        let previous: Option<Option<String>> = conn
+            .query_row(
+                "SELECT last_daily_reward_day FROM PlayerRewards WHERE mayhem_id = ?1",
+                params![mayhem_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match &previous {
+            Some(Some(last)) if last.as_str() >= day => return Ok(None),
+            _ => {}
+        }
+        conn.execute(
+            "INSERT INTO PlayerRewards (mayhem_id, last_daily_reward_day)
+             VALUES (?1, ?2)
+             ON CONFLICT(mayhem_id) DO UPDATE SET last_daily_reward_day = ?2",
+            params![mayhem_id, day],
+        )?;
+        Ok(Some(previous.flatten()))
+    }
+
+    /// Uvolní nárok na denní odměnu (když připsání selhalo):
+    /// vrátí evidenci na předchozí den, jen pokud mezitím
+    /// nepřibyl novější nárok.
+    pub fn release_daily_reward(
+        &self,
+        mayhem_id: &str,
+        day: &str,
+        previous: Option<&str>,
+    ) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE PlayerRewards SET last_daily_reward_day = ?3
+             WHERE mayhem_id = ?1 AND last_daily_reward_day = ?2",
+            params![mayhem_id, day, previous],
+        )?;
+        Ok(())
+    }
+
+    /// Poslední den denní odměny hráče (`YYYY-MM-DD`, UTC),
+    /// pokud nějakou dostal. Pro testy a přehled.
+    pub fn last_daily_reward_day(&self, mayhem_id: &str) -> Result<Option<String>, DbError> {
+        let day = self
+            .lock()
+            .query_row(
+                "SELECT last_daily_reward_day FROM PlayerRewards WHERE mayhem_id = ?1",
+                params![mayhem_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(day.flatten())
+    }
+
+    /// Hráči pro žebříček: jméno, MayhemId a cesta k landu
+    /// (MayhemId/cesta jsou jen pro interní načtení úrovně,
+    /// do žebříčku se nikdy neposílají). Jen hráči se jménem.
+    pub fn leaderboard_players(&self) -> Result<Vec<(String, String, Option<String>)>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT UserName, MayhemId, LandSavePath FROM UserData
+             WHERE UserName IS NOT NULL AND TRIM(UserName) != ''
+               AND MayhemId IS NOT NULL AND MayhemId != ''",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Zapíše přihlášení hráče do hry (connect auth/token):
     /// kdy, kdo (MayhemId/UserId/jméno), IP pokud je známá,
     /// metoda a výsledek (`ok` / `banned` / `not_whitelisted`).
@@ -1700,6 +1812,11 @@ CREATE TABLE IF NOT EXISTS EventSchedule (
 );
 CREATE INDEX IF NOT EXISTS idx_event_schedule_window
     ON EventSchedule(enabled, starts_at, ends_at);
+CREATE TABLE IF NOT EXISTS PlayerRewards (
+    mayhem_id TEXT PRIMARY KEY,
+    welcome_granted_at INTEGER,
+    last_daily_reward_day TEXT
+);
 ";
 
 #[cfg(test)]

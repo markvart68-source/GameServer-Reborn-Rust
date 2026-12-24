@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Hráči: uvítací donuty (`welcome_donuts`, výchozí `0` =
+  vypnuto; jednou při vytvoření účtu přes connect i userdash
+  signup, navíc ke `starting_donuts`, přes `currency_store`),
+  denní odměna (`daily_reward_donuts`, výchozí `0` = vypnuto;
+  za první přihlášení v daný den UTC do hry i user
+  dashboardu, opakované přihlášení nezdvojí) a žebříček
+  hráčů v user dashboardu (`leaderboard_enabled`, výchozí
+  zapnuto; API `GET /userdash/api/leaderboard` jen pro
+  přihlášené, top 50, jen jméno + úroveň z land dat
+  `userData.level`/`friendData.level`, bez landu zástupná
+  úroveň 1, žádné e-maily/MayhemId). Evidence odměn je
+  v nové aditivní tabulce `PlayerRewards` v `users.db`
+  (kompatibilní se staršími databázemi); připsání je
+  best-effort a nikdy neblokuje přihlášení ani vytvoření
+  účtu.
+
 - Plánování eventů od–do v dashboardu **Event**
   (`/dashboard/event`, API `GET|POST /dashboard/api/event/schedules`,
   `POST .../event/schedules/delete` a `.../toggle`, jen admin):

@@ -230,6 +230,24 @@ pub fn save(land_id: &str, currency_path: &Path, donuts: &Donuts) -> std::io::Re
     write_protobuf(land_id, currency_path, donuts)
 }
 
+/// Přičte donuty hráči (odměny, admin akce): načte přes
+/// [`load`] (donuts.txt je zdroj pravdy, případná inicializace
+/// na `starting_donuts`), zvýší `balance` i `total_awarded`
+/// (saturace na i32 rozsah) a uloží přes [`save`].
+pub fn add_donuts(
+    land_id: &str,
+    currency_path: &Path,
+    starting_donuts: i64,
+    amount: i64,
+) -> std::io::Result<Donuts> {
+    let mut donuts = load(land_id, currency_path, starting_donuts)?;
+    donuts.balance = clamp_i32(i64::from(donuts.balance).saturating_add(amount));
+    donuts.total_awarded = clamp_i32(i64::from(donuts.total_awarded).saturating_add(amount));
+    donuts.updated_at = now_ms();
+    save(land_id, currency_path, &donuts)?;
+    Ok(donuts)
+}
+
 /// Jen přečte zůstatek bez vedlejších zápisů (výpis v dashboardu).
 pub fn peek_balance(currency_path: &Path, starting_donuts: i64) -> i64 {
     match read_txt(currency_path) {
@@ -304,6 +322,24 @@ mod tests {
         assert!(txt.contains("balance=35"));
         assert_eq!(load("111", &path, 25).unwrap().balance, 35);
         assert_eq!(read_protobuf(&path).unwrap().balance, 35);
+    }
+
+    #[test]
+    fn add_donuts_initializes_and_accumulates() {
+        let path = temp_currency_path("add");
+        // Nový hráč: starting 25 + uvítacích 100.
+        let donuts = add_donuts("111", &path, 25, 100).unwrap();
+        assert_eq!(donuts.balance, 125);
+        assert_eq!(donuts.total_awarded, 125);
+        // Další připsání už starting znovu nepřidá.
+        let donuts = add_donuts("111", &path, 25, 10).unwrap();
+        assert_eq!(donuts.balance, 135);
+        let txt = std::fs::read_to_string(donuts_txt_path(&path)).unwrap();
+        assert!(txt.contains("balance=135"));
+        assert_eq!(read_protobuf(&path).unwrap().balance, 135);
+        // Saturace místo přetečení.
+        let donuts = add_donuts("111", &path, 25, i64::MAX).unwrap();
+        assert_eq!(donuts.balance, i32::MAX);
     }
 
     #[test]
