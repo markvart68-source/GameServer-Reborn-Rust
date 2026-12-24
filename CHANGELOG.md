@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.3 — 2026-12-24
 
 - Donuty v editovatelném `data/<mayhemId>/donuts.txt`
   (klíč=hodnota): ruční úprava `balance` se projeví bez restartu,
