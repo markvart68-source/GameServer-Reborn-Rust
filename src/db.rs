@@ -12,6 +12,8 @@ use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::admin_auth::AdminRole;
+
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     #[error("chyba databáze: {0}")]
@@ -109,6 +111,49 @@ impl Database {
         )? > 0;
         if !has_created_at {
             conn.execute_batch("ALTER TABLE UserData ADD COLUMN CreatedAt INTEGER;")?;
+        }
+        // Více admin účtů s rolemi: starší databáze mají
+        // AdminAccount bez role/pozvánky a audit bez role
+        // aktéra. Migrace je aditivní – stávající účet dostane
+        // výchozí roli `admin` (je to první admin) a funguje dál
+        // beze změny hesla i 2FA.
+        for (table, column, ddl) in [
+            (
+                "AdminAccount",
+                "role",
+                "ALTER TABLE AdminAccount ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'",
+            ),
+            (
+                "AdminAccount",
+                "invite_token_hash",
+                "ALTER TABLE AdminAccount ADD COLUMN invite_token_hash TEXT",
+            ),
+            (
+                "AdminAccount",
+                "invite_expires_at",
+                "ALTER TABLE AdminAccount ADD COLUMN invite_expires_at INTEGER",
+            ),
+            (
+                "AdminAccount",
+                "invited_by",
+                "ALTER TABLE AdminAccount ADD COLUMN invited_by TEXT",
+            ),
+            (
+                "AdminAuditLog",
+                "role",
+                "ALTER TABLE AdminAuditLog ADD COLUMN role TEXT NOT NULL DEFAULT ''",
+            ),
+        ] {
+            let exists: bool = conn.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"
+                ),
+                [],
+                |row| row.get::<_, i64>(0),
+            )? > 0;
+            if !exists {
+                conn.execute_batch(ddl)?;
+            }
         }
         Ok(())
     }
@@ -966,34 +1011,45 @@ impl Database {
         )?)
     }
 
-    // --- Admin účet dashboardu (e-mail + heslo + 2FA) ---
+    // --- Účty admin dashboardu (e-mail + heslo + 2FA, role) ---
 
-    /// Jediný admin účet, pokud už byl vytvořen setupem.
+    /// První (nejstarší) účet – pro setup kontrolu a pro
+    /// `x-admin-key` přístup k nastavení zabezpečení.
+    /// Stávající účet z doby před rolemi je díky migraci admin.
     pub fn admin_account(&self) -> Result<Option<AdminAccount>, DbError> {
-        Ok(self
-            .lock()
-            .query_row(
-                "SELECT email, password_hash, totp_secret, totp_enabled,
-                        recovery_codes_hashes, created_at
-                 FROM AdminAccount LIMIT 1",
-                [],
-                |row| {
-                    Ok(AdminAccount {
-                        email: row.get(0)?,
-                        password_hash: row.get(1)?,
-                        totp_secret: row.get(2)?,
-                        totp_enabled: row.get::<_, i64>(3)? != 0,
-                        recovery_codes_hashes: row.get(4)?,
-                        created_at: row.get(5)?,
-                    })
-                },
-            )
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {ADMIN_ACCOUNT_COLUMNS} FROM AdminAccount
+             ORDER BY created_at ASC, rowid ASC LIMIT 1"
+        ))?;
+        Ok(stmt.query_row([], admin_account_from_row).optional()?)
+    }
+
+    pub fn admin_account_by_email(&self, email: &str) -> Result<Option<AdminAccount>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {ADMIN_ACCOUNT_COLUMNS} FROM AdminAccount WHERE email = ?1"
+        ))?;
+        Ok(stmt
+            .query_row(params![email], admin_account_from_row)
             .optional()?)
     }
 
-    /// Vytvoří admin účet, jen pokud ještě žádný neexistuje
-    /// (setup při prvním spuštění). Vrací false, pokud už
-    /// účet existuje – setup pak nesmí proběhnout znovu.
+    /// Všechny účty dashboardu (nejstarší první), bez hashů
+    /// hesel v odpovědi API – ty si hlídá volající.
+    pub fn admin_accounts(&self) -> Result<Vec<AdminAccount>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {ADMIN_ACCOUNT_COLUMNS} FROM AdminAccount
+             ORDER BY created_at ASC, rowid ASC"
+        ))?;
+        let rows = stmt.query_map([], admin_account_from_row)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Vytvoří první admin účet, jen pokud ještě žádný
+    /// neexistuje (setup při prvním spuštění). Vrací false,
+    /// pokud už účet existuje – setup pak nesmí proběhnout znovu.
     pub fn create_admin_account(
         &self,
         email: &str,
@@ -1002,68 +1058,239 @@ impl Database {
     ) -> Result<bool, DbError> {
         let conn = self.lock();
         let inserted = conn.execute(
-            "INSERT INTO AdminAccount (email, password_hash, created_at)
-             SELECT ?1, ?2, ?3
+            "INSERT INTO AdminAccount (email, password_hash, created_at, role)
+             SELECT ?1, ?2, ?3, 'admin'
              WHERE NOT EXISTS (SELECT 1 FROM AdminAccount)",
             params![email, password_hash, created_at],
         )?;
         Ok(inserted == 1)
     }
 
-    pub fn update_admin_password(&self, password_hash: &str) -> Result<(), DbError> {
+    /// Založí pozvaný účet bez hesla (heslo si pozvaný nastaví
+    /// sám přes jednorázový odkaz; v DB je jen hash tokenu).
+    /// Vrací false, pokud účet s e-mailem už existuje.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_invited_admin_account(
+        &self,
+        email: &str,
+        role: AdminRole,
+        invite_token_hash: &str,
+        invite_expires_at: i64,
+        invited_by: &str,
+        created_at: i64,
+    ) -> Result<bool, DbError> {
+        let inserted = self.lock().execute(
+            "INSERT OR IGNORE INTO AdminAccount
+                 (email, password_hash, created_at, role,
+                  invite_token_hash, invite_expires_at, invited_by)
+             VALUES (?1, '', ?2, ?3, ?4, ?5, ?6)",
+            params![
+                email,
+                created_at,
+                role.as_str(),
+                invite_token_hash,
+                invite_expires_at,
+                invited_by
+            ],
+        )?;
+        Ok(inserted == 1)
+    }
+
+    /// Obnoví pozvánku čekajícího účtu (nový token + expirace,
+    /// případně nová role). Aktivní účet takto přepsat nejde.
+    pub fn refresh_admin_invite(
+        &self,
+        email: &str,
+        role: AdminRole,
+        invite_token_hash: &str,
+        invite_expires_at: i64,
+        invited_by: &str,
+    ) -> Result<bool, DbError> {
+        let updated = self.lock().execute(
+            "UPDATE AdminAccount
+             SET role = ?2, invite_token_hash = ?3,
+                 invite_expires_at = ?4, invited_by = ?5
+             WHERE email = ?1 AND invite_token_hash IS NOT NULL",
+            params![
+                email,
+                role.as_str(),
+                invite_token_hash,
+                invite_expires_at,
+                invited_by
+            ],
+        )?;
+        Ok(updated == 1)
+    }
+
+    /// Přijme pozvánku: podle hashe tokenu (nevypršelého)
+    /// nastaví heslo a pozvánku spotřebuje. Vrací účet,
+    /// nebo `None` pro neplatný/vypršelý/použitý token.
+    /// Čtení i zápis pod jedním zámkem – token nejde použít dvakrát.
+    pub fn accept_admin_invite(
+        &self,
+        invite_token_hash: &str,
+        password_hash: &str,
+        now: i64,
+    ) -> Result<Option<AdminAccount>, DbError> {
+        let conn = self.lock();
+        let account = {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {ADMIN_ACCOUNT_COLUMNS} FROM AdminAccount
+                 WHERE invite_token_hash = ?1 AND invite_expires_at > ?2"
+            ))?;
+            stmt.query_row(params![invite_token_hash, now], admin_account_from_row)
+                .optional()?
+        };
+        let Some(account) = account else {
+            return Ok(None);
+        };
+        conn.execute(
+            "UPDATE AdminAccount
+             SET password_hash = ?2, invite_token_hash = NULL,
+                 invite_expires_at = NULL
+             WHERE email = ?1 AND invite_token_hash = ?3",
+            params![account.email, password_hash, invite_token_hash],
+        )?;
+        Ok(Some(AdminAccount {
+            password_hash: password_hash.to_owned(),
+            invite_pending: false,
+            invite_expires_at: None,
+            ..account
+        }))
+    }
+
+    /// Změní roli účtu. Posledního admina degradovat nejde
+    /// (dashboard by zůstal bez správce).
+    pub fn set_admin_role(
+        &self,
+        email: &str,
+        role: AdminRole,
+    ) -> Result<AdminAccountChange, DbError> {
+        let conn = self.lock();
+        let current: Option<String> = conn
+            .query_row(
+                "SELECT role FROM AdminAccount WHERE email = ?1",
+                params![email],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current) = current else {
+            return Ok(AdminAccountChange::NotFound);
+        };
+        if current == "admin" && role != AdminRole::Admin {
+            let admins: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM AdminAccount WHERE role = 'admin'",
+                [],
+                |row| row.get(0),
+            )?;
+            if admins <= 1 {
+                return Ok(AdminAccountChange::LastAdmin);
+            }
+        }
+        conn.execute(
+            "UPDATE AdminAccount SET role = ?2 WHERE email = ?1",
+            params![email, role.as_str()],
+        )?;
+        Ok(AdminAccountChange::Done)
+    }
+
+    /// Smaže jeden účet dashboardu. Posledního admina smazat
+    /// nejde; moderátora i čekající pozvánku ano.
+    pub fn delete_admin_account_by_email(
+        &self,
+        email: &str,
+    ) -> Result<AdminAccountChange, DbError> {
+        let conn = self.lock();
+        let current: Option<String> = conn
+            .query_row(
+                "SELECT role FROM AdminAccount WHERE email = ?1",
+                params![email],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current) = current else {
+            return Ok(AdminAccountChange::NotFound);
+        };
+        if current == "admin" {
+            let admins: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM AdminAccount WHERE role = 'admin'",
+                [],
+                |row| row.get(0),
+            )?;
+            if admins <= 1 {
+                return Ok(AdminAccountChange::LastAdmin);
+            }
+        }
+        conn.execute("DELETE FROM AdminAccount WHERE email = ?1", params![email])?;
+        Ok(AdminAccountChange::Done)
+    }
+
+    pub fn update_admin_password(&self, email: &str, password_hash: &str) -> Result<(), DbError> {
         self.lock().execute(
-            "UPDATE AdminAccount SET password_hash = ?1",
-            params![password_hash],
+            "UPDATE AdminAccount SET password_hash = ?2 WHERE email = ?1",
+            params![email, password_hash],
         )?;
         Ok(())
     }
 
-    /// Uloží (nepotvrzený) TOTP secret při zapínání 2FA.
-    pub fn set_admin_totp_secret(&self, secret: &str) -> Result<(), DbError> {
+    /// Uloží (nepotvrzený) TOTP secret při zapínání 2FA daného účtu.
+    pub fn set_admin_totp_secret(&self, email: &str, secret: &str) -> Result<(), DbError> {
         self.lock().execute(
-            "UPDATE AdminAccount SET totp_secret = ?1, totp_enabled = 0",
-            params![secret],
+            "UPDATE AdminAccount SET totp_secret = ?2 WHERE email = ?1",
+            params![email, secret],
         )?;
         Ok(())
     }
 
-    /// Potvrdí zapnutí 2FA a uloží hashe záložních kódů
-    /// (JSON pole hex řetězců).
-    pub fn enable_admin_totp(&self, recovery_codes_hashes: &str) -> Result<(), DbError> {
-        self.lock().execute(
-            "UPDATE AdminAccount SET totp_enabled = 1, recovery_codes_hashes = ?1",
-            params![recovery_codes_hashes],
-        )?;
-        Ok(())
-    }
-
-    /// Vypne 2FA a smaže secret i záložní kódy.
-    pub fn disable_admin_totp(&self) -> Result<(), DbError> {
+    /// Potvrdí zapnutí 2FA daného účtu a uloží hashe záložních
+    /// kódů (JSON pole hex řetězců).
+    pub fn enable_admin_totp(
+        &self,
+        email: &str,
+        recovery_codes_hashes: &str,
+    ) -> Result<(), DbError> {
         self.lock().execute(
             "UPDATE AdminAccount
-             SET totp_secret = NULL, totp_enabled = 0, recovery_codes_hashes = NULL",
-            [],
+             SET totp_enabled = 1, recovery_codes_hashes = ?2
+             WHERE email = ?1",
+            params![email, recovery_codes_hashes],
         )?;
         Ok(())
     }
 
-    pub fn set_admin_recovery_codes(&self, recovery_codes_hashes: &str) -> Result<(), DbError> {
+    /// Vypne 2FA daného účtu a smaže secret i záložní kódy.
+    pub fn disable_admin_totp(&self, email: &str) -> Result<(), DbError> {
         self.lock().execute(
-            "UPDATE AdminAccount SET recovery_codes_hashes = ?1",
-            params![recovery_codes_hashes],
+            "UPDATE AdminAccount
+             SET totp_secret = NULL, totp_enabled = 0,
+                 recovery_codes_hashes = NULL
+             WHERE email = ?1",
+            params![email],
         )?;
         Ok(())
     }
 
-    /// Spotřebuje záložní kód podle hashe (jednorázový):
-    /// pokud hash existuje, odstraní ho a vrátí true.
-    /// Čtení i zápis probíhá pod jedním zámkem spojení.
-    pub fn consume_admin_recovery_code(&self, hash: &str) -> Result<bool, DbError> {
+    pub fn set_admin_recovery_codes(
+        &self,
+        email: &str,
+        recovery_codes_hashes: &str,
+    ) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE AdminAccount SET recovery_codes_hashes = ?2 WHERE email = ?1",
+            params![email, recovery_codes_hashes],
+        )?;
+        Ok(())
+    }
+
+    /// Spotřebuje záložní kód daného účtu podle hashe
+    /// (jednorázový): pokud hash existuje, odstraní ho
+    /// a vrátí true. Čtení i zápis pod jedním zámkem spojení.
+    pub fn consume_admin_recovery_code(&self, email: &str, hash: &str) -> Result<bool, DbError> {
         let conn = self.lock();
         let stored: Option<Option<String>> = conn
             .query_row(
-                "SELECT recovery_codes_hashes FROM AdminAccount LIMIT 1",
-                [],
+                "SELECT recovery_codes_hashes FROM AdminAccount WHERE email = ?1",
+                params![email],
                 |row| row.get(0),
             )
             .optional()?;
@@ -1077,14 +1304,15 @@ impl Database {
         hashes.remove(position);
         let updated = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_owned());
         conn.execute(
-            "UPDATE AdminAccount SET recovery_codes_hashes = ?1",
-            params![updated],
+            "UPDATE AdminAccount SET recovery_codes_hashes = ?2 WHERE email = ?1",
+            params![email, updated],
         )?;
         Ok(true)
     }
 
-    /// Smaže admin účet (nouzový reset přes `admin_reset`
-    /// v konfiguraci při startu serveru).
+    /// Smaže VŠECHNY účty dashboardu (nouzový reset přes
+    /// `admin_reset` v konfiguraci při startu serveru).
+    /// Dashboard pak znovu nabídne setup prvního admina.
     pub fn delete_admin_account(&self) -> Result<usize, DbError> {
         Ok(self.lock().execute("DELETE FROM AdminAccount", [])?)
     }
@@ -1376,23 +1604,25 @@ impl Database {
     // --- Audit log admin akcí ---
 
     /// Zapíše záznam do audit logu: kdo (`actor` – e-mail
-    /// admina, nebo `x-admin-key`), co (`action`), kdy
-    /// (`created_at`, unix sekundy) a detail bez citlivých
+    /// účtu, `x-admin-key`, nebo `system`), s jakou rolí
+    /// (`role` – `admin`/`moderator`/`system`), co (`action`),
+    /// kdy (`created_at`, unix sekundy) a detail bez citlivých
     /// dat (nikdy hesla, kódy ani secrety – hlídají volající).
     /// Drží se posledních [`AUDIT_LOG_KEEP`] záznamů, aby
     /// tabulka nerostla donekonečna.
     pub fn insert_audit_log(
         &self,
         actor: &str,
+        role: &str,
         action: &str,
         detail: &str,
         created_at: i64,
     ) -> Result<(), DbError> {
         let conn = self.lock();
         conn.execute(
-            "INSERT INTO AdminAuditLog (actor, action, detail, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![actor, action, detail, created_at],
+            "INSERT INTO AdminAuditLog (actor, role, action, detail, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![actor, role, action, detail, created_at],
         )?;
         conn.execute(
             "DELETE FROM AdminAuditLog
@@ -1408,16 +1638,17 @@ impl Database {
     pub fn list_audit_log(&self, limit: i64) -> Result<Vec<AuditEntry>, DbError> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, actor, action, detail, created_at
+            "SELECT id, actor, role, action, detail, created_at
              FROM AdminAuditLog ORDER BY id DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit.clamp(1, 1000)], |row| {
             Ok(AuditEntry {
                 id: row.get(0)?,
                 actor: row.get(1)?,
-                action: row.get(2)?,
-                detail: row.get(3)?,
-                created_at: row.get(4)?,
+                role: row.get(2)?,
+                action: row.get(3)?,
+                detail: row.get(4)?,
+                created_at: row.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -1657,8 +1888,11 @@ pub const AUDIT_LOG_KEEP: i64 = 10_000;
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditEntry {
     pub id: i64,
-    /// E-mail admina, nebo `x-admin-key` pro API klienty.
+    /// E-mail účtu, `x-admin-key` pro API klienty, nebo `system`.
     pub actor: String,
+    /// Role aktéra v době akce (`admin`/`moderator`/`system`;
+    /// prázdné u záznamů před zavedením rolí).
+    pub role: String,
     pub action: String,
     /// Detail bez citlivých dat (nikdy hesla/kódy/secrety).
     pub detail: String,
@@ -1666,9 +1900,42 @@ pub struct AuditEntry {
     pub created_at: i64,
 }
 
-/// Řádek tabulky AdminAccount – přihlášení do admin dashboardu.
-/// Heslo je jen argon2 hash, záložní kódy jen SHA-256 hashe
-/// (JSON pole), TOTP secret base32.
+/// Výsledek změny role / smazání účtu dashboardu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminAccountChange {
+    Done,
+    NotFound,
+    /// Posledního admina nelze degradovat ani smazat.
+    LastAdmin,
+}
+
+/// Sloupce účtu dashboardu pro SELECTy (pořadí musí sedět
+/// s [`admin_account_from_row`]).
+const ADMIN_ACCOUNT_COLUMNS: &str = "email, password_hash, totp_secret, totp_enabled, \
+    recovery_codes_hashes, created_at, role, invite_token_hash, \
+    invite_expires_at, invited_by";
+
+fn admin_account_from_row(row: &rusqlite::Row<'_>) -> Result<AdminAccount, rusqlite::Error> {
+    Ok(AdminAccount {
+        email: row.get(0)?,
+        password_hash: row.get(1)?,
+        totp_secret: row.get(2)?,
+        totp_enabled: row.get::<_, i64>(3)? != 0,
+        recovery_codes_hashes: row.get(4)?,
+        created_at: row.get(5)?,
+        // Neznámá role v DB = nejmenší oprávnění.
+        role: AdminRole::parse(&row.get::<_, String>(6)?).unwrap_or(AdminRole::Moderator),
+        invite_pending: row.get::<_, Option<String>>(7)?.is_some(),
+        invite_expires_at: row.get(8)?,
+        invited_by: row.get(9)?,
+    })
+}
+
+/// Řádek tabulky AdminAccount – účet admin dashboardu.
+/// Heslo je jen argon2 hash (u čekající pozvánky prázdné),
+/// záložní kódy jen SHA-256 hashe (JSON pole), TOTP secret
+/// base32. Hash pozvánkového tokenu se ven nevystavuje,
+/// jen příznak `invite_pending`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdminAccount {
     pub email: String,
@@ -1678,6 +1945,12 @@ pub struct AdminAccount {
     pub recovery_codes_hashes: Option<String>,
     /// Unix sekundy vytvoření účtu.
     pub created_at: i64,
+    pub role: AdminRole,
+    /// Účet čeká na přijetí pozvánky (nemá heslo, nejde se
+    /// přihlásit, dokud si ho přes jednorázový odkaz nenastaví).
+    pub invite_pending: bool,
+    pub invite_expires_at: Option<i64>,
+    pub invited_by: Option<String>,
 }
 
 /// Řádek tabulky FriendVisits (modul 20).
@@ -1765,11 +2038,16 @@ CREATE TABLE IF NOT EXISTS AdminAccount (
     totp_secret TEXT,
     totp_enabled INTEGER NOT NULL DEFAULT 0,
     recovery_codes_hashes TEXT,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin',
+    invite_token_hash TEXT,
+    invite_expires_at INTEGER,
+    invited_by TEXT
 );
 CREATE TABLE IF NOT EXISTS AdminAuditLog (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     actor TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
@@ -1849,10 +2127,11 @@ mod tests {
     fn audit_log_roundtrip_newest_first() {
         let db = Database::open_in_memory().unwrap();
         assert!(db.list_audit_log(10).unwrap().is_empty());
-        db.insert_audit_log("admin@example.com", "login", "", 1_700_000_000)
+        db.insert_audit_log("admin@example.com", "admin", "login", "", 1_700_000_000)
             .unwrap();
         db.insert_audit_log(
             "x-admin-key",
+            "admin",
             "backup_create",
             "backup-1.zip",
             1_700_000_060,
@@ -1862,6 +2141,8 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].action, "backup_create");
         assert_eq!(entries[0].actor, "x-admin-key");
+        assert_eq!(entries[0].role, "admin");
+        assert_eq!(entries[1].role, "admin");
         assert_eq!(entries[0].detail, "backup-1.zip");
         assert_eq!(entries[1].action, "login");
         assert_eq!(db.list_audit_log(1).unwrap().len(), 1);
@@ -2011,6 +2292,175 @@ mod tests {
         let path = dir.join("data/users.db");
         let db = Database::open(&path).unwrap();
         assert_eq!(db.journal_mode().unwrap().to_lowercase(), "wal");
+        drop(db);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn admin_accounts_roles_invite_and_last_admin_guard() {
+        let db = Database::open_in_memory().unwrap();
+        // Setup vytvoří prvního admina; druhý setup neprojde.
+        assert!(
+            db.create_admin_account("a@example.com", "hash-a", 100)
+                .unwrap()
+        );
+        assert!(
+            !db.create_admin_account("b@example.com", "hash-b", 101)
+                .unwrap()
+        );
+        let first = db.admin_account().unwrap().unwrap();
+        assert_eq!(first.email, "a@example.com");
+        assert_eq!(first.role, AdminRole::Admin);
+        assert!(!first.invite_pending);
+
+        // Pozvánka moderátora: bez hesla, duplicitní e-mail neprojde.
+        assert!(
+            db.create_invited_admin_account(
+                "m@example.com",
+                AdminRole::Moderator,
+                "hash-tokenu",
+                1_000,
+                "a@example.com",
+                102,
+            )
+            .unwrap()
+        );
+        assert!(
+            !db.create_invited_admin_account(
+                "m@example.com",
+                AdminRole::Admin,
+                "jiny",
+                1_000,
+                "a@example.com",
+                103,
+            )
+            .unwrap()
+        );
+        let pending = db.admin_account_by_email("m@example.com").unwrap().unwrap();
+        assert!(pending.invite_pending);
+        assert_eq!(pending.password_hash, "");
+        assert_eq!(pending.role, AdminRole::Moderator);
+        assert_eq!(pending.invited_by.as_deref(), Some("a@example.com"));
+
+        // Vypršelý / špatný token pozvánku nepřijme, platný ano
+        // a podruhé už ne (jednorázový).
+        assert!(
+            db.accept_admin_invite("hash-tokenu", "hash-m", 1_001)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.accept_admin_invite("spatny", "hash-m", 500)
+                .unwrap()
+                .is_none()
+        );
+        let accepted = db
+            .accept_admin_invite("hash-tokenu", "hash-m", 500)
+            .unwrap()
+            .unwrap();
+        assert_eq!(accepted.email, "m@example.com");
+        assert!(!accepted.invite_pending);
+        assert!(
+            db.accept_admin_invite("hash-tokenu", "hash-x", 500)
+                .unwrap()
+                .is_none()
+        );
+        // Aktivní účet nejde "znovu pozvat" (přepsat heslo).
+        assert!(
+            !db.refresh_admin_invite(
+                "m@example.com",
+                AdminRole::Admin,
+                "novy",
+                2_000,
+                "a@example.com"
+            )
+            .unwrap()
+        );
+
+        // Posledního admina nelze degradovat ani smazat.
+        assert_eq!(
+            db.set_admin_role("a@example.com", AdminRole::Moderator)
+                .unwrap(),
+            AdminAccountChange::LastAdmin
+        );
+        assert_eq!(
+            db.delete_admin_account_by_email("a@example.com").unwrap(),
+            AdminAccountChange::LastAdmin
+        );
+        assert_eq!(
+            db.set_admin_role("neexistuje@example.com", AdminRole::Admin)
+                .unwrap(),
+            AdminAccountChange::NotFound
+        );
+        // Po povýšení moderátora už degradace/smazání jde.
+        assert_eq!(
+            db.set_admin_role("m@example.com", AdminRole::Admin)
+                .unwrap(),
+            AdminAccountChange::Done
+        );
+        assert_eq!(
+            db.set_admin_role("a@example.com", AdminRole::Moderator)
+                .unwrap(),
+            AdminAccountChange::Done
+        );
+        assert_eq!(db.admin_accounts().unwrap().len(), 2);
+        assert_eq!(
+            db.delete_admin_account_by_email("a@example.com").unwrap(),
+            AdminAccountChange::Done
+        );
+        assert_eq!(db.admin_accounts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn old_database_migrates_existing_account_to_admin() {
+        // Databáze před rolemi: AdminAccount/AdminAuditLog bez
+        // nových sloupců, jeden účet s 2FA.
+        let dir = std::env::temp_dir().join(format!("gsr-db-mig-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("users.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE AdminAccount (
+                     email TEXT NOT NULL UNIQUE,
+                     password_hash TEXT NOT NULL,
+                     totp_secret TEXT,
+                     totp_enabled INTEGER NOT NULL DEFAULT 0,
+                     recovery_codes_hashes TEXT,
+                     created_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE AdminAuditLog (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     actor TEXT NOT NULL,
+                     action TEXT NOT NULL,
+                     detail TEXT NOT NULL DEFAULT '',
+                     created_at INTEGER NOT NULL
+                 );
+                 INSERT INTO AdminAccount VALUES
+                     ('old@example.com', 'hash', 'SECRET', 1, '[\"x\"]', 42);
+                 INSERT INTO AdminAuditLog (actor, action, detail, created_at)
+                     VALUES ('old@example.com', 'admin_login', '', 43);",
+            )
+            .unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        let account = db.admin_account().unwrap().unwrap();
+        assert_eq!(account.email, "old@example.com");
+        assert_eq!(
+            account.role,
+            AdminRole::Admin,
+            "stávající účet = první admin"
+        );
+        assert!(account.totp_enabled);
+        assert_eq!(account.totp_secret.as_deref(), Some("SECRET"));
+        assert!(!account.invite_pending);
+        let audit = db.list_audit_log(10).unwrap();
+        assert_eq!(audit[0].actor, "old@example.com");
+        assert_eq!(audit[0].role, "", "starý záznam bez role");
+        // Migrace je idempotentní (druhé otevření).
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.admin_accounts().unwrap().len(), 1);
         drop(db);
         std::fs::remove_dir_all(dir).ok();
     }

@@ -56,14 +56,15 @@ async fn main() -> anyhow::Result<()> {
         "databáze připravena"
     );
 
-    // Nouzový reset admin účtu dashboardu (zapomenuté heslo/2FA):
-    // admin_reset = true v configu účet při startu smaže a
-    // dashboard znovu nabídne setup. Volbu pak zase vypnout.
+    // Nouzový reset účtů dashboardu (zapomenuté heslo/2FA):
+    // admin_reset = true v configu při startu smaže VŠECHNY
+    // účty (adminy i moderátory) a dashboard znovu nabídne
+    // setup prvního admina. Volbu pak zase vypnout.
     if config.admin_reset {
         match db.delete_admin_account() {
             Ok(removed) => tracing::warn!(
                 removed,
-                "admin_reset je zapnutý – admin účet smazán, dashboard nabídne nový setup; \
+                "admin_reset je zapnutý – všechny účty dashboardu smazány, dashboard nabídne nový setup; \
                  po vytvoření účtu admin_reset v config.toml zase vypni"
             ),
             Err(err) => tracing::error!(%err, "smazání admin účtu (admin_reset) selhalo"),
@@ -240,6 +241,7 @@ async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
             gameserver_reborn::backup_remote::spawn_after_backup_created(
                 &state,
                 "system",
+                "system",
                 &backup.name,
             );
         }
@@ -247,6 +249,7 @@ async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
             tracing::error!(%err, "automatická záloha selhala");
             gameserver_reborn::backup_remote::report_backup_failure(
                 &state,
+                "system",
                 "system",
                 "automatická záloha",
                 &err.to_string(),
@@ -256,6 +259,7 @@ async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
             tracing::error!(%err, "backup task selhal");
             gameserver_reborn::backup_remote::report_backup_failure(
                 &state,
+                "system",
                 "system",
                 "automatická záloha",
                 &err.to_string(),

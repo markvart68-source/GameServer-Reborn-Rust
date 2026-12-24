@@ -3,7 +3,11 @@
 //! Náhrada za `src/routes/dashboardRoutes/api/api.controller.js`
 //! (1470 řádků). Stejný router se mountuje pod `/dashboard/api`
 //! i `/userdash/api` jako v originálu: admin endpointy vyžadují
-//! admin přihlášení (viz [`super::dashboard`]), friends endpointy
+//! přihlášení do dashboardu (viz [`super::dashboard`]) – čtení
+//! a bezpečné akce smí i moderátor, konfigurace, restore/mazání,
+//! hromadné akce, start/stop/restart a aktualizace jen plný
+//! admin (moderátor dostane 403, `x-admin-key` je plný admin),
+//! friends endpointy
 //! cookie `userToken` hráče. Tvar JSON odpovědí kopíruje originál.
 //!
 //! Import města (admin `savefiles/upload` i userdash
@@ -33,7 +37,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::{blocking, now_ms, now_secs};
-use super::dashboard::{admin_actor, admin_unauthorized, audit, cookie_value, is_admin};
+use super::dashboard::{
+    admin_actor, admin_unauthorized, audit, cookie_value, is_admin, require_full_admin,
+};
 use crate::app::AppState;
 use crate::config::Config;
 use crate::db::UserRecord;
@@ -215,10 +221,10 @@ async fn general_statistics(State(state): State<AppState>, headers: HeaderMap) -
 }
 
 async fn general_start(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     state.running.store(true, Ordering::Relaxed);
     audit(&state, &actor, "server_start", "");
     tracing::info!("server zapnut z admin dashboardu");
@@ -226,10 +232,10 @@ async fn general_start(State(state): State<AppState>, headers: HeaderMap) -> Res
 }
 
 async fn general_stop(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     state.running.store(false, Ordering::Relaxed);
     audit(&state, &actor, "server_stop", "");
     tracing::info!("server vypnut z admin dashboardu (dashboard zůstává dostupný)");
@@ -365,7 +371,7 @@ async fn event_schedules_create(
             lobby_time_ms,
             starts_at,
             ends_at,
-            &actor,
+            &actor.actor,
             now,
         ) {
             Ok(id) => {
@@ -402,10 +408,10 @@ async fn event_schedules_delete(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let id = i64_field(&json_body(&body), "id").unwrap_or(0);
     blocking(move || match state.db.delete_event_schedule(id) {
         Ok(0) => (
@@ -576,10 +582,10 @@ async fn users_get(State(state): State<AppState>, headers: HeaderMap, body: Byte
 }
 
 async fn users_update(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let body = json_body(&body);
     let (Some(mayhem_id), Some(field)) = (str_field(&body, "mayhemId"), str_field(&body, "field"))
     else {
@@ -625,10 +631,10 @@ async fn users_update(State(state): State<AppState>, headers: HeaderMap, body: B
 }
 
 async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let body = json_body(&body);
     let Some(mayhem_id) = str_field(&body, "mayhemId").filter(|id| safe_mayhem_id(id)) else {
         return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
@@ -731,10 +737,13 @@ async fn users_ban(State(state): State<AppState>, headers: HeaderMap, body: Byte
                 return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
             }
         };
-        match state
-            .db
-            .set_player_banned(&mayhem_id, banned, reason.trim(), &actor, now_secs())
-        {
+        match state.db.set_player_banned(
+            &mayhem_id,
+            banned,
+            reason.trim(),
+            &actor.actor,
+            now_secs(),
+        ) {
             Ok(access) => {
                 let mut session_ended = false;
                 if banned && let Some(user_id) = user.user_id {
@@ -901,10 +910,10 @@ fn bulk_result(
 /// ostatní hráči se zpracují. Odebrání pod nulu se ořízne
 /// na 0. Amount: add/remove 1..=1e9, set 0..=1e9.
 async fn bulk_donuts(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let body = json_body(&body);
     let Some(action) =
         str_field(&body, "action").filter(|a| matches!(a.as_str(), "add" | "remove" | "set"))
@@ -995,10 +1004,10 @@ async fn bulk_reset_timers(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let body = json_body(&body);
     blocking(move || {
         let (scope, ids) = match bulk_targets(&state, &body) {
@@ -1330,10 +1339,10 @@ async fn savefiles_upload(
     headers: HeaderMap,
     multipart: Multipart,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let (fields, town) = match read_town_upload(multipart).await {
         Ok(result) => result,
         Err(response) => return response,
@@ -1421,10 +1430,10 @@ async fn savefiles_delete(
     headers: HeaderMap,
     Query(query): Query<MayhemQuery>,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let Some(mayhem_id) = query.mayhem_id.filter(|id| safe_mayhem_id(id)) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response();
     };
@@ -1562,10 +1571,10 @@ async fn logs_stream(State(state): State<AppState>, headers: HeaderMap) -> Respo
 }
 
 async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     blocking(move || {
         let audit_line = format!("[{}] Logs cleared by admin\n", now_secs());
         if let Err(err) = std::fs::write(log_file(), &audit_line) {
@@ -1595,8 +1604,8 @@ const SECRET_CONFIG_FIELDS: [&str; 5] = [
 ];
 
 async fn config_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
+    if let Err(response) = require_full_admin(&state, &headers) {
+        return response;
     }
     blocking(move || {
         let mut value = serde_json::to_value(&*state.config).unwrap_or_else(|_| json!({}));
@@ -1613,10 +1622,10 @@ async fn config_get(State(state): State<AppState>, headers: HeaderMap) -> Respon
 }
 
 async fn config_update(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let updates = json_body(&body);
     blocking(move || {
         // Základ je aktuální soubor (ne env overrides), aby se
@@ -1673,10 +1682,10 @@ async fn config_update(State(state): State<AppState>, headers: HeaderMap, body: 
 }
 
 async fn config_restart(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(err) => {
@@ -1709,10 +1718,10 @@ async fn update_status(State(state): State<AppState>, headers: HeaderMap) -> Res
 
 /// Ruční kontrola aktualizací (běží na pozadí, stav přes /update/status).
 async fn update_check(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     audit(&state, &actor, "update_check", "");
     tokio::spawn(async move {
         crate::updater::check(&state, false).await;
@@ -1726,10 +1735,10 @@ async fn update_check(State(state): State<AppState>, headers: HeaderMap) -> Resp
 
 /// Ruční instalace nejnovější verze + restart (běží na pozadí).
 async fn update_apply(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     audit(&state, &actor, "update_apply", "");
     tokio::spawn(async move {
         crate::updater::install_latest(&state).await;
@@ -2115,7 +2124,12 @@ async fn backups_create(
                 );
                 // Best-effort upload mimo server na pozadí;
                 // odpověď ani lokální zálohu neovlivní.
-                crate::backup_remote::spawn_after_backup_created(&state, &actor, &backup.name);
+                crate::backup_remote::spawn_after_backup_created(
+                    &state,
+                    &actor.actor,
+                    actor.role_str(),
+                    &backup.name,
+                );
                 axum::Json(json!({
                     "success": true,
                     "message": "Backup created successfully",
@@ -2127,7 +2141,8 @@ async fn backups_create(
                 tracing::error!(%err, "vytvoření zálohy selhalo");
                 crate::backup_remote::report_backup_failure(
                     &state,
-                    &actor,
+                    &actor.actor,
+                    actor.role_str(),
                     "ruční záloha z dashboardu",
                     &err.to_string(),
                 );
@@ -2147,10 +2162,10 @@ async fn backups_delete(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let Some(name) = str_field(&json_body(&body), "backupName") else {
         return (
             StatusCode::BAD_REQUEST,
@@ -2189,10 +2204,10 @@ async fn backups_restore(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let Some(name) = str_field(&json_body(&body), "backupName") else {
         return (
             StatusCode::BAD_REQUEST,

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="{{ ui.lang }}" data-theme="{{ ui.theme }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard | {{ ui.t.invite_title }}</title>
+<link rel="stylesheet" href="/dashboard/assets/dashboard.css">
+</head>
+<body>
+<main class="content-container"><div class="content-wrapper">
+<h1>Server Admin</h1>
+{% include "dashboard/prefs.html" %}
+<h2>{{ ui.t.invite_title }}</h2>
+<p>{{ ui.t.invite_intro }}</p>
+<form id="invite-form">
+  <label for="password">{{ ui.t.password_min }}</label>
+  <input type="password" id="password" name="password" autocomplete="new-password" minlength="10" required>
+  <label for="password-confirm">{{ ui.t.password_again }}</label>
+  <input type="password" id="password-confirm" name="password-confirm" autocomplete="new-password" minlength="10" required>
+  <button type="submit">{{ ui.t.set_password_btn }}</button>
+  <p id="msg" role="alert"></p>
+</form>
+</div></main>
+<script>
+document.getElementById('invite-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const token = new URLSearchParams(location.search).get('token') || '';
+  const res = await fetch('/dashboard/invite/accept', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      token: token,
+      password: document.getElementById('password').value,
+      password_confirm: document.getElementById('password-confirm').value
+    })
+  });
+  if (res.ok) { location.href = '/dashboard/security'; }
+  else {
+    let data = null;
+    try { data = await res.json(); } catch (err) {}
+    document.getElementById('msg').textContent =
+      (data && data.error) || 'Přijetí pozvánky selhalo.';
+  }
+});
+</script>
+</body>
+</html>

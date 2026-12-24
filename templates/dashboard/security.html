@@ -2,7 +2,8 @@
 {% block title %}{{ ui.t.nav_security }}{% endblock %}
 {% block content %}
 <h1>{{ ui.t.nav_security }}</h1>
-<p>{{ ui.t.admin_account }} <strong id="email-div">{{ ui.t.loading }}</strong></p>
+<p>{{ ui.t.admin_account }} <strong id="email-div">{{ ui.t.loading }}</strong>
+   · {{ ui.t.role_label }} <strong id="role-div">–</strong></p>
 <p>{{ ui.t.two_factor }} <strong id="totp-div">{{ ui.t.loading }}</strong>
    · {{ ui.t.recovery_remaining }} <strong id="recovery-div">–</strong></p>
 
@@ -46,6 +47,28 @@
     <span class="dash-msg" id="recovery-msg"></span>
   </div>
 </div>
+
+<div id="accounts-box" hidden>
+<h2>{{ ui.t.accounts_title }}</h2>
+<p>{{ ui.t.accounts_intro }}</p>
+<table class="dash-table">
+  <thead><tr><th>{{ ui.t.email }}</th><th>{{ ui.t.col_role }}</th><th>2FA</th><th>{{ ui.t.col_state }}</th><th>{{ ui.t.col_action }}</th></tr></thead>
+  <tbody id="accounts-rows"></tbody>
+</table>
+<div class="dash-row">
+  <input type="email" id="invite-email" placeholder="{{ ui.t.email }}" autocomplete="off">
+  <select id="invite-role">
+    <option value="moderator">moderator</option>
+    <option value="admin">admin</option>
+  </select>
+  <button onclick="inviteAccount()">{{ ui.t.invite_btn }}</button>
+  <span class="dash-msg" id="accounts-msg"></span>
+</div>
+<div id="invite-link-box" hidden>
+  <p>{{ ui.t.invite_link_intro }}</p>
+  <pre class="dash-pre" id="invite-link"></pre>
+</div>
+</div>
 <div id="recovery-codes-box" hidden>
   <p><strong>{{ ui.t.recovery_warning }}</strong></p>
   <pre class="dash-pre" id="recovery-codes"></pre>
@@ -59,6 +82,11 @@ async function loadStatus(){
   if (!r.ok) { document.getElementById('email-div').textContent = r.text; return; }
   totpEnabled = r.data.totp_enabled;
   document.getElementById('email-div').textContent = r.data.email;
+  document.getElementById('role-div').textContent = r.data.role;
+  if (r.data.role === 'admin') {
+    document.getElementById('accounts-box').hidden = false;
+    loadAccounts();
+  }
   document.getElementById('totp-div').textContent = totpEnabled ? 'zapnuté' : 'vypnuté';
   document.getElementById('recovery-div').textContent = r.data.recovery_codes_remaining;
   document.getElementById('totp-enable-box').hidden = totpEnabled;
@@ -118,6 +146,64 @@ async function regenerateRecovery(){
   }
   showRecoveryCodes(r.data.recovery_codes);
   loadStatus();
+}
+
+async function loadAccounts(){
+  const r = await api('/dashboard/api/security/accounts');
+  const tbody = document.getElementById('accounts-rows');
+  if (!r.ok) { document.getElementById('accounts-msg').textContent = r.text; return; }
+  tbody.innerHTML = r.data.data.map(a => {
+    let actions = '';
+    if (!a.is_self) {
+      if (a.invite_pending) {
+        actions += '<button onclick="reinvite(\'' + esc(a.email) + '\',\'' + esc(a.role) + '\')">{{ ui.t.reinvite_btn }}</button> ';
+      } else if (a.role === 'admin') {
+        actions += '<button onclick="changeRole(\'' + esc(a.email) + '\',\'moderator\')">{{ ui.t.make_moderator }}</button> ';
+      } else {
+        actions += '<button onclick="changeRole(\'' + esc(a.email) + '\',\'admin\')">{{ ui.t.make_admin }}</button> ';
+      }
+      actions += '<button onclick="deleteAccount(\'' + esc(a.email) + '\')">{{ ui.t.delete }}</button>';
+    }
+    const state = a.invite_pending ? '{{ ui.t.invite_pending }}' : '{{ ui.t.account_active }}';
+    return '<tr><td>' + esc(a.email) + '</td><td>' + esc(a.role) + '</td><td>' +
+      (a.totp_enabled ? '✓' : '–') + '</td><td>' + state + '</td><td>' + actions + '</td></tr>';
+  }).join('');
+}
+function showInviteLink(path){
+  document.getElementById('invite-link-box').hidden = false;
+  document.getElementById('invite-link').textContent = location.origin + path;
+}
+async function inviteAccount(){
+  const r = await api('/dashboard/api/security/accounts/invite', {method:'POST', body: JSON.stringify({
+    email: document.getElementById('invite-email').value,
+    role: document.getElementById('invite-role').value
+  })});
+  document.getElementById('accounts-msg').textContent =
+    r.ok ? 'OK' : ((r.data && r.data.error) || r.text);
+  if (r.ok) { showInviteLink(r.data.invite_path); loadAccounts(); }
+}
+async function reinvite(email, role){
+  const r = await api('/dashboard/api/security/accounts/invite', {method:'POST',
+    body: JSON.stringify({email: email, role: role})});
+  document.getElementById('accounts-msg').textContent =
+    r.ok ? 'OK' : ((r.data && r.data.error) || r.text);
+  if (r.ok) { showInviteLink(r.data.invite_path); loadAccounts(); }
+}
+async function changeRole(email, role){
+  if (!confirm(email + ' → ' + role + '?')) return;
+  const r = await api('/dashboard/api/security/accounts/role', {method:'POST',
+    body: JSON.stringify({email: email, role: role})});
+  document.getElementById('accounts-msg').textContent =
+    r.ok ? 'OK' : ((r.data && r.data.error) || r.text);
+  if (r.ok) loadAccounts();
+}
+async function deleteAccount(email){
+  if (!confirm('{{ ui.t.delete }} ' + email + '?')) return;
+  const r = await api('/dashboard/api/security/accounts/delete', {method:'POST',
+    body: JSON.stringify({email: email})});
+  document.getElementById('accounts-msg').textContent =
+    r.ok ? 'OK' : ((r.data && r.data.error) || r.text);
+  if (r.ok) loadAccounts();
 }
 loadStatus();
 </script>

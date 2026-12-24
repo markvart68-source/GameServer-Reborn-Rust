@@ -8,18 +8,33 @@
 //!
 //! Přihlášení je e-mailem a heslem (argon2 hash v tabulce
 //! `AdminAccount`), volitelně s druhým faktorem TOTP (6místný kód
-//! z autentizační aplikace, případně jednorázový záložní kód).
-//! Při prvním spuštění bez admin účtu dashboard nabídne setup;
-//! setup endpoint funguje, jen dokud žádný účet neexistuje.
-//! Cookie po přihlášení obsahuje náhodný server-side session
-//! token (HttpOnly, SameSite=Strict, platnost 48 h).
-//! Neúspěšná přihlášení omezuje rate limiter (zámek IP i e-mailu).
+//! z autentizační aplikace, případně jednorázový záložní kód);
+//! 2FA i heslo má každý účet vlastní. Účtů může být víc s rolemi
+//! `admin` (vše) a `moderator` (jen čtení + bezpečné akce:
+//! ban/whitelist, donuty, reset timerů, event, vytvoření zálohy;
+//! nesmí konfiguraci, restore/mazání, hromadné akce,
+//! start/stop/restart, aktualizace ani správu účtů – vynuceno
+//! na serveru, 403). Stávající účet z doby před rolemi je po
+//! migraci první admin. Další účty zakládá admin v sekci
+//! Zabezpečení pozvánkou: jednorázový odkaz
+//! `/dashboard/invite?token=…` (platnost 7 dní, v DB jen hash
+//! tokenu), heslo si pozvaný nastaví sám. Posledního admina
+//! nelze smazat ani degradovat a vlastní roli/účet si admin
+//! sám nezmění. Při prvním spuštění bez účtu dashboard nabídne
+//! setup; setup endpoint funguje, jen dokud žádný účet
+//! neexistuje. Cookie po přihlášení obsahuje náhodný
+//! server-side session token (HttpOnly, SameSite=Strict,
+//! platnost 48 h); role se při každém požadavku čte z DB,
+//! takže smazání/degradace účtu platí okamžitě i pro existující
+//! session. Neúspěšná přihlášení omezuje rate limiter (zámek
+//! IP i e-mailu).
 //!
 //! `admin_key` z konfigurace zůstává jen pro API klienty přes
-//! hlavičku `x-admin-key` (skripty, metriky); přihlášení klíčem
-//! v prohlížeči ani původní cookie `adminKey` už nefunguje.
-//! Nouzový reset účtu: `admin_reset = true` v config.toml
-//! (viz README).
+//! hlavičku `x-admin-key` (skripty, metriky) a má práva plného
+//! admina; přihlášení klíčem v prohlížeči ani původní cookie
+//! `adminKey` už nefunguje. Nouzový reset: `admin_reset = true`
+//! v config.toml při startu smaže VŠECHNY účty dashboardu
+//! a nabídne nový setup (viz README).
 //!
 //! Jazyk (čeština výchozí / angličtina) a vzhled
 //! (automaticky podle systému / světlý / tmavý) se volí
@@ -41,8 +56,9 @@ use serde_json::{Value, json};
 use super::common::{blocking, now_secs};
 use super::dashboard_ui::{Lang, Ui};
 use crate::admin_auth;
+use crate::admin_auth::AdminRole;
 use crate::app::AppState;
-use crate::db::AdminAccount;
+use crate::db::{AdminAccount, AdminAccountChange};
 
 pub const ADMIN_SESSION_COOKIE: &str = "adminSession";
 const ADMIN_PENDING_COOKIE: &str = "adminPending2fa";
@@ -93,25 +109,105 @@ fn admin_key_matches(state: &AppState, candidate: &str) -> bool {
         && constant_time_eq(candidate.as_bytes(), state.config.admin_key.as_bytes())
 }
 
-/// Je požadavek od přihlášeného admina? Session cookie z loginu,
-/// případně hlavička `x-admin-key` pro API klienty (skripty).
-pub fn is_admin(state: &AppState, headers: &HeaderMap) -> bool {
-    if let Some(session) = cookie_value(headers, ADMIN_SESSION_COOKIE) {
+/// Kdo požadavek posílá: aktér pro audit log + jeho role.
+/// E-mail přihlášeného účtu, `x-admin-key` pro API klienty
+/// (plný admin), nebo `system` pro automatické akce.
+/// Nikdy samotný klíč ani token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminIdentity {
+    pub actor: String,
+    /// `None` jen pro `system` (audit role `system`).
+    pub role: Option<AdminRole>,
+}
+
+impl AdminIdentity {
+    pub fn account(email: &str, role: AdminRole) -> Self {
+        Self {
+            actor: email.to_owned(),
+            role: Some(role),
+        }
+    }
+
+    pub fn admin_key() -> Self {
+        Self {
+            actor: "x-admin-key".to_owned(),
+            role: Some(AdminRole::Admin),
+        }
+    }
+
+    pub fn system() -> Self {
+        Self {
+            actor: "system".to_owned(),
+            role: None,
+        }
+    }
+
+    pub fn is_full_admin(&self) -> bool {
+        self.role.is_some_and(AdminRole::is_admin)
+    }
+
+    /// Role pro audit log (`admin`/`moderator`/`system`).
+    pub fn role_str(&self) -> &'static str {
+        match self.role {
+            Some(role) => role.as_str(),
+            None => "system",
+        }
+    }
+}
+
+/// Identita z session cookie: e-mail se ověří proti DB, takže
+/// smazaný účet i čekající pozvánka session okamžitě ztrácí
+/// a role je vždy aktuální (degradace platí hned).
+fn session_identity(state: &AppState, headers: &HeaderMap) -> Option<AdminIdentity> {
+    let session = cookie_value(headers, ADMIN_SESSION_COOKIE)?;
+    let email = {
         let mut sessions = state
             .admin_sessions
             .lock()
             .expect("admin sessions mutex je otrávený");
         sessions.retain(|_, (created, _)| created.elapsed() < ADMIN_SESSION_TTL);
-        if sessions.contains_key(&session) {
-            return true;
+        sessions.get(&session).map(|(_, email)| email.clone())?
+    };
+    match state.db.admin_account_by_email(&email) {
+        Ok(Some(account)) if !account.invite_pending => {
+            Some(AdminIdentity::account(&account.email, account.role))
         }
+        Ok(_) => {
+            state
+                .admin_sessions
+                .lock()
+                .expect("admin sessions mutex je otrávený")
+                .remove(&session);
+            None
+        }
+        Err(err) => {
+            tracing::error!(%err, "čtení účtu dashboardu selhalo");
+            None
+        }
+    }
+}
+
+/// Identita požadavku: přihlášený účet (session cookie),
+/// případně `x-admin-key` pro API klienty (plný admin).
+/// Platný klíč přebije moderátorskou session.
+pub fn admin_identity(state: &AppState, headers: &HeaderMap) -> Option<AdminIdentity> {
+    let session = session_identity(state, headers);
+    if session.as_ref().is_some_and(AdminIdentity::is_full_admin) {
+        return session;
     }
     if let Some(key) = headers.get("x-admin-key").and_then(|v| v.to_str().ok())
         && admin_key_matches(state, key)
     {
-        return true;
+        return Some(AdminIdentity::admin_key());
     }
-    false
+    session
+}
+
+/// Je požadavek od přihlášeného účtu dashboardu (admin
+/// i moderátor), nebo s platným `x-admin-key`? Pro čtení
+/// a bezpečné akce; plný admin viz [`require_full_admin`].
+pub fn is_admin(state: &AppState, headers: &HeaderMap) -> bool {
+    admin_identity(state, headers).is_some()
 }
 
 /// 401 odpověď admin API ve formátu originálu.
@@ -119,35 +215,55 @@ pub fn admin_unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, "Invalid or Empty Key").into_response()
 }
 
-/// Kdo akci provedl, pro audit log: e-mail přihlášeného
-/// admina (session cookie), `x-admin-key` pro API klienty,
-/// jinak `unknown`. Nikdy samotný klíč ani token.
-pub fn admin_actor(state: &AppState, headers: &HeaderMap) -> String {
-    if let Some(session) = cookie_value(headers, ADMIN_SESSION_COOKIE) {
-        let mut sessions = state
-            .admin_sessions
-            .lock()
-            .expect("admin sessions mutex je otrávený");
-        sessions.retain(|_, (created, _)| created.elapsed() < ADMIN_SESSION_TTL);
-        if let Some((_, email)) = sessions.get(&session) {
-            return email.clone();
-        }
+/// 403 pro přihlášeného moderátora na akci jen pro admina.
+pub fn admin_forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        "Forbidden: this action requires the admin role",
+    )
+        .into_response()
+}
+
+/// Vyžaduje přihlášený účet (libovolná role) nebo `x-admin-key`.
+pub fn require_staff(state: &AppState, headers: &HeaderMap) -> Result<AdminIdentity, Response> {
+    admin_identity(state, headers).ok_or_else(admin_unauthorized)
+}
+
+/// Vyžaduje plného admina (role `admin`, nebo `x-admin-key`):
+/// konfigurace, restore/mazání, hromadné akce, start/stop/
+/// restart, aktualizace, správa účtů. Moderátor dostane 403,
+/// nepřihlášený 401 jako dosud.
+pub fn require_full_admin(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AdminIdentity, Response> {
+    match admin_identity(state, headers) {
+        Some(identity) if identity.is_full_admin() => Ok(identity),
+        Some(_) => Err(admin_forbidden()),
+        None => Err(admin_unauthorized()),
     }
-    if let Some(key) = headers.get("x-admin-key").and_then(|v| v.to_str().ok())
-        && admin_key_matches(state, key)
-    {
-        return "x-admin-key".to_owned();
-    }
-    "unknown".to_owned()
+}
+
+/// Kdo akci provedl, pro audit log (aktér + role).
+/// Bez přihlášení `unknown` bez role.
+pub fn admin_actor(state: &AppState, headers: &HeaderMap) -> AdminIdentity {
+    admin_identity(state, headers).unwrap_or(AdminIdentity {
+        actor: "unknown".to_owned(),
+        role: None,
+    })
 }
 
 /// Zápis do audit logu admin akcí (tabulka `AdminAuditLog`
-/// v `users.db`, zobrazení na `/dashboard/audit`). Best
-/// effort: selhání zápisu akci nezruší, jen se zaloguje.
-/// `detail` nesmí obsahovat citlivá data (hesla, kódy,
-/// secrety, tokeny).
-pub fn audit(state: &AppState, actor: &str, action: &str, detail: &str) {
-    if let Err(err) = state.db.insert_audit_log(actor, action, detail, now_secs()) {
+/// v `users.db`, zobrazení na `/dashboard/audit`) včetně
+/// aktéra a jeho role. Best effort: selhání zápisu akci
+/// nezruší, jen se zaloguje. `detail` nesmí obsahovat
+/// citlivá data (hesla, kódy, secrety, tokeny).
+pub fn audit(state: &AppState, actor: &AdminIdentity, action: &str, detail: &str) {
+    if let Err(err) =
+        state
+            .db
+            .insert_audit_log(&actor.actor, actor.role_str(), action, detail, now_secs())
+    {
         tracing::error!(%err, action, "zápis do audit logu selhal");
     }
 }
@@ -191,6 +307,15 @@ struct GeneralPage {
     ui: Ui,
     checklist: Vec<ChecklistItem>,
     checklist_all_done: bool,
+    /// Start/stop a aktualizace smí jen plný admin;
+    /// moderátorovi se tlačítka nezobrazí (API vrací 403).
+    is_full_admin: bool,
+}
+
+#[derive(Template)]
+#[template(path = "dashboard/invite.html")]
+struct InvitePage {
+    ui: Ui,
 }
 
 #[derive(Template)]
@@ -275,13 +400,33 @@ struct StatsPage {
     online: usize,
 }
 
-/// Stránka jen pro admina; bez admin účtu setup (první spuštění),
-/// bez přihlášení login.
+/// Stránka pro přihlášený účet (admin i moderátor);
+/// bez účtu setup (první spuštění), bez přihlášení login.
 fn admin_page<T: Template>(state: &AppState, headers: &HeaderMap, page: T) -> Response {
     if is_admin(state, headers) {
         return render(page);
     }
     unauthenticated_page(state, headers)
+}
+
+/// Stránka jen pro plného admina (konfigurace, hromadné
+/// akce); moderátor dostane 403, nepřihlášený login/setup.
+fn full_admin_page<T: Template>(state: &AppState, headers: &HeaderMap, page: T) -> Response {
+    match admin_identity(state, headers) {
+        Some(identity) if identity.is_full_admin() => render(page),
+        Some(_) => {
+            let lang = Lang::from_headers(headers);
+            (
+                StatusCode::FORBIDDEN,
+                lang.pick(
+                    "Tato sekce je jen pro roli admin.",
+                    "This section requires the admin role.",
+                ),
+            )
+                .into_response()
+        }
+        None => unauthenticated_page(state, headers),
+    }
 }
 
 fn unauthenticated_page(state: &AppState, headers: &HeaderMap) -> Response {
@@ -310,11 +455,19 @@ page_handler!(users, UsersPage);
 page_handler!(players, PlayersPage);
 page_handler!(savefiles, SavefilesPage);
 page_handler!(backups, BackupsPage);
-page_handler!(config_page, ConfigPage);
 page_handler!(logs, LogsPage);
 page_handler!(security_page, SecurityPage);
 page_handler!(audit_page, AuditPage);
-page_handler!(bulk_page, BulkPage);
+
+async fn config_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let ui = Ui::from_headers(&headers);
+    full_admin_page(&state, &headers, ConfigPage { ui })
+}
+
+async fn bulk_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let ui = Ui::from_headers(&headers);
+    full_admin_page(&state, &headers, BulkPage { ui })
+}
 page_handler!(logins_page, LoginsPage);
 
 // --- Průvodce prvním spuštěním (checklist na General) ---
@@ -585,15 +738,16 @@ pub fn setup_checklist_lang(state: &AppState, lang: Lang) -> Vec<ChecklistItem> 
 /// Hlavní stránka dashboardu včetně průvodce prvním spuštěním.
 /// Checklist se počítá jen pro přihlášeného admina.
 async fn general(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
+    let Some(identity) = admin_identity(&state, &headers) else {
         return unauthenticated_page(&state, &headers);
-    }
+    };
     let checklist = setup_checklist_lang(&state, Lang::from_headers(&headers));
     let checklist_all_done = checklist.iter().all(|item| item.done);
     render(GeneralPage {
         ui: Ui::from_headers(&headers),
         checklist,
         checklist_all_done,
+        is_full_admin: identity.is_full_admin(),
     })
 }
 
@@ -738,6 +892,10 @@ struct CredentialsBody {
     code: Option<String>,
     current_password: Option<String>,
     new_password: Option<String>,
+    /// Pozvánkový token (přijetí pozvánky).
+    token: Option<String>,
+    /// Role pro pozvánku / změnu role (`admin`/`moderator`).
+    role: Option<String>,
 }
 
 fn parse_body(body: &axum::body::Bytes) -> CredentialsBody {
@@ -785,7 +943,12 @@ async fn setup(
         match state.db.create_admin_account(&email, &hash, now_secs()) {
             Ok(true) => {
                 tracing::info!(email, "vytvořen admin účet dashboardu (setup)");
-                audit(&state, &email, "admin_setup", "vytvořen admin účet");
+                audit(
+                    &state,
+                    &AdminIdentity::account(&email, AdminRole::Admin),
+                    "admin_setup",
+                    "vytvořen první admin účet",
+                );
                 record_login_success(&state, &keys);
                 let token = create_session(&state, &email);
                 (
@@ -826,22 +989,34 @@ async fn login(
         return response;
     }
     blocking(move || {
-        let account = match state.db.admin_account() {
+        // Setup ještě neproběhl = žádný účet vůbec.
+        match state.db.admin_account() {
+            Ok(None) => {
+                return error_response(
+                    StatusCode::CONFLICT,
+                    "Admin účet zatím neexistuje, dokončete nejdřív setup.",
+                );
+            }
+            Ok(Some(_)) => {}
+            Err(err) => {
+                tracing::error!(%err, "čtení admin účtu selhalo");
+                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
+            }
+        }
+        let account = match state.db.admin_account_by_email(&email) {
             Ok(account) => account,
             Err(err) => {
                 tracing::error!(%err, "čtení admin účtu selhalo");
                 return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
             }
         };
-        let Some(account) = account else {
-            return error_response(
-                StatusCode::CONFLICT,
-                "Admin účet zatím neexistuje, dokončete nejdřív setup.",
-            );
+        // Stejná odpověď pro špatný e-mail, heslo i účet
+        // čekající na přijetí pozvánky (bez hesla).
+        let Some(account) = account.filter(|account| !account.invite_pending) else {
+            record_login_failure(&state, &keys, &email, "špatný e-mail nebo heslo");
+            return error_response(StatusCode::UNAUTHORIZED, "Neplatný e-mail nebo heslo.");
         };
-        // Stejná odpověď pro špatný e-mail i heslo.
-        if account.email != email || !admin_auth::verify_password(&password, &account.password_hash)
-        {
+        if !admin_auth::verify_password(&password, &account.password_hash) {
             record_login_failure(&state, &keys, &email, "špatný e-mail nebo heslo");
             return error_response(StatusCode::UNAUTHORIZED, "Neplatný e-mail nebo heslo.");
         }
@@ -868,7 +1043,12 @@ async fn login(
                 .into_response();
         }
         record_login_success(&state, &keys);
-        audit(&state, &email, "admin_login", "");
+        audit(
+            &state,
+            &AdminIdentity::account(&email, account.role),
+            "admin_login",
+            "",
+        );
         let token = create_session(&state, &email);
         (
             StatusCode::OK,
@@ -889,7 +1069,7 @@ fn verify_second_factor(state: &AppState, account: &AdminAccount, code: &str) ->
         return true;
     }
     let hash = admin_auth::recovery_code_hash(code);
-    match state.db.consume_admin_recovery_code(&hash) {
+    match state.db.consume_admin_recovery_code(&account.email, &hash) {
         Ok(consumed) => {
             if consumed {
                 tracing::info!(
@@ -941,8 +1121,8 @@ async fn login_totp(
         if let Some(response) = check_rate_limit(&state, &keys) {
             return response;
         }
-        let account = match state.db.admin_account() {
-            Ok(Some(account)) if account.email == email && account.totp_enabled => account,
+        let account = match state.db.admin_account_by_email(&email) {
+            Ok(Some(account)) if account.totp_enabled && !account.invite_pending => account,
             Ok(_) => {
                 return error_response(
                     StatusCode::UNAUTHORIZED,
@@ -964,7 +1144,12 @@ async fn login_totp(
             .expect("admin pending 2fa mutex je otrávený")
             .remove(&pending);
         record_login_success(&state, &keys);
-        audit(&state, &email, "admin_login", "s 2FA");
+        audit(
+            &state,
+            &AdminIdentity::account(&email, account.role),
+            "admin_login",
+            "s 2FA",
+        );
         let token = create_session(&state, &email);
         let mut response_headers = HeaderMap::new();
         response_headers.append(
@@ -993,8 +1178,7 @@ async fn login_totp(
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let actor = admin_actor(&state, &headers);
-    if actor != "unknown" {
+    if let Some(actor) = admin_identity(&state, &headers) {
         audit(&state, &actor, "admin_logout", "");
     }
     if let Some(session) = cookie_value(&headers, ADMIN_SESSION_COOKIE) {
@@ -1020,10 +1204,18 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
 
 // --- Nastavení zabezpečení (jen přihlášený admin) ---
 
-fn load_account(state: &AppState) -> Result<AdminAccount, Response> {
-    match state.db.admin_account() {
-        Ok(Some(account)) => Ok(account),
-        Ok(None) => Err(error_response(
+/// Účet pro nastavení zabezpečení: vlastní účet přihlášeného.
+/// Přes `x-admin-key` (plný admin bez vlastního účtu) první
+/// admin účet, jako dosud u jediného účtu.
+fn load_account(state: &AppState, identity: &AdminIdentity) -> Result<AdminAccount, Response> {
+    let result = if identity.actor == "x-admin-key" {
+        state.db.admin_account()
+    } else {
+        state.db.admin_account_by_email(&identity.actor)
+    };
+    match result {
+        Ok(Some(account)) if !account.invite_pending => Ok(account),
+        Ok(_) => Err(error_response(
             StatusCode::CONFLICT,
             "Admin účet zatím neexistuje, dokončete nejdřív setup.",
         )),
@@ -1048,14 +1240,16 @@ fn recovery_codes_remaining(account: &AdminAccount) -> usize {
 
 /// GET /dashboard/api/security/status
 async fn security_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    blocking(move || match load_account(&state) {
+    let actor = match require_staff(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    blocking(move || match load_account(&state, &actor) {
         Ok(account) => json_response(
             StatusCode::OK,
             json!({
                 "email": account.email,
+                "role": account.role.as_str(),
                 "totp_enabled": account.totp_enabled,
                 "recovery_codes_remaining": recovery_codes_remaining(&account),
             }),
@@ -1071,10 +1265,10 @@ async fn security_password(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_staff(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let parsed = parse_body(&body);
     let current = parsed.current_password.unwrap_or_default();
     let new = parsed.new_password.unwrap_or_default();
@@ -1088,7 +1282,7 @@ async fn security_password(
         );
     }
     blocking(move || {
-        let account = match load_account(&state) {
+        let account = match load_account(&state, &actor) {
             Ok(account) => account,
             Err(response) => return response,
         };
@@ -1103,7 +1297,7 @@ async fn security_password(
                 return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
             }
         };
-        match state.db.update_admin_password(&hash) {
+        match state.db.update_admin_password(&account.email, &hash) {
             Ok(()) => {
                 tracing::info!(email = %account.email, "admin heslo změněno");
                 audit(&state, &actor, "admin_password_change", "");
@@ -1121,12 +1315,12 @@ async fn security_password(
 /// POST /dashboard/api/security/totp/enable – vygeneruje secret
 /// (zatím nepotvrzený) a vrátí ho s otpauth URI a QR SVG.
 async fn security_totp_enable(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_staff(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     blocking(move || {
-        let account = match load_account(&state) {
+        let account = match load_account(&state, &actor) {
             Ok(account) => account,
             Err(response) => return response,
         };
@@ -1137,7 +1331,7 @@ async fn security_totp_enable(State(state): State<AppState>, headers: HeaderMap)
             );
         }
         let secret = admin_auth::generate_totp_secret();
-        if let Err(err) = state.db.set_admin_totp_secret(&secret) {
+        if let Err(err) = state.db.set_admin_totp_secret(&account.email, &secret) {
             tracing::error!(%err, "uložení TOTP secretu selhalo");
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
         }
@@ -1169,13 +1363,13 @@ async fn security_totp_confirm(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_staff(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let code = parse_body(&body).code.unwrap_or_default();
     blocking(move || {
-        let account = match load_account(&state) {
+        let account = match load_account(&state, &actor) {
             Ok(account) => account,
             Err(response) => return response,
         };
@@ -1190,7 +1384,7 @@ async fn security_totp_confirm(
             return error_response(StatusCode::UNAUTHORIZED, "Neplatný kód.");
         }
         let (codes, hashes_json) = new_recovery_codes_json();
-        match state.db.enable_admin_totp(&hashes_json) {
+        match state.db.enable_admin_totp(&account.email, &hashes_json) {
             Ok(()) => {
                 tracing::info!(email = %account.email, "2FA pro admin dashboard zapnuto");
                 audit(&state, &actor, "admin_2fa_enabled", "");
@@ -1214,15 +1408,15 @@ async fn security_totp_disable(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_staff(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let parsed = parse_body(&body);
     let password = parsed.current_password.unwrap_or_default();
     let code = parsed.code.unwrap_or_default();
     blocking(move || {
-        let account = match load_account(&state) {
+        let account = match load_account(&state, &actor) {
             Ok(account) => account,
             Err(response) => return response,
         };
@@ -1235,7 +1429,7 @@ async fn security_totp_disable(
         if !verify_second_factor(&state, &account, &code) {
             return error_response(StatusCode::UNAUTHORIZED, "Neplatný kód.");
         }
-        match state.db.disable_admin_totp() {
+        match state.db.disable_admin_totp(&account.email) {
             Ok(()) => {
                 tracing::info!(email = %account.email, "2FA pro admin dashboard vypnuto");
                 audit(&state, &actor, "admin_2fa_disabled", "");
@@ -1259,15 +1453,15 @@ async fn security_recovery_regenerate(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
-    }
-    let actor = admin_actor(&state, &headers);
+    let actor = match require_staff(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
     let parsed = parse_body(&body);
     let password = parsed.current_password.unwrap_or_default();
     let code = parsed.code.unwrap_or_default();
     blocking(move || {
-        let account = match load_account(&state) {
+        let account = match load_account(&state, &actor) {
             Ok(account) => account,
             Err(response) => return response,
         };
@@ -1278,7 +1472,10 @@ async fn security_recovery_regenerate(
             return error_response(StatusCode::UNAUTHORIZED, "Neplatný kód.");
         }
         let (codes, hashes_json) = new_recovery_codes_json();
-        match state.db.set_admin_recovery_codes(&hashes_json) {
+        match state
+            .db
+            .set_admin_recovery_codes(&account.email, &hashes_json)
+        {
             Ok(()) => {
                 tracing::info!(email = %account.email, "záložní kódy admina přegenerovány");
                 audit(&state, &actor, "admin_recovery_codes_regenerated", "");
@@ -1296,15 +1493,323 @@ async fn security_recovery_regenerate(
     .await
 }
 
+// --- Správa účtů (jen plný admin) a přijetí pozvánky ---
+
+/// GET /dashboard/api/security/accounts – všechny účty
+/// dashboardu (bez hashů hesel/tokenů), jen plný admin.
+async fn security_accounts_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    blocking(move || match state.db.admin_accounts() {
+        Ok(accounts) => json_response(
+            StatusCode::OK,
+            json!({
+                "data": accounts.iter().map(|a| json!({
+                    "email": a.email,
+                    "role": a.role.as_str(),
+                    "totp_enabled": a.totp_enabled,
+                    "invite_pending": a.invite_pending,
+                    "invite_expires_at": a.invite_expires_at,
+                    "invited_by": a.invited_by,
+                    "created_at": a.created_at,
+                    "is_self": a.email == actor.actor,
+                })).collect::<Vec<_>>(),
+            }),
+        ),
+        Err(err) => {
+            tracing::error!(%err, "čtení účtů dashboardu selhalo");
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/security/accounts/invite {email, role}
+/// – pozve nový účet (nebo obnoví čekající pozvánku).
+/// Vrací jednorázový odkaz, který admin pozvanému předá
+/// bezpečnou cestou; heslo si pozvaný nastaví sám, admin ho
+/// nikdy nevidí. Token se ukáže jen v této odpovědi.
+async fn security_accounts_invite(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let parsed = parse_body(&body);
+    let email = parsed.email.unwrap_or_default().trim().to_lowercase();
+    let Some(role) = parsed.role.as_deref().and_then(AdminRole::parse) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Role musí být admin, nebo moderator.",
+        );
+    };
+    if !admin_auth::valid_email(&email) {
+        return error_response(StatusCode::BAD_REQUEST, "Zadejte platný e-mail.");
+    }
+    blocking(move || {
+        let token = random_token();
+        let token_hash = admin_auth::invite_token_hash(&token);
+        let expires_at = now_secs() + admin_auth::INVITE_TTL_SECS;
+        let created = state.db.create_invited_admin_account(
+            &email,
+            role,
+            &token_hash,
+            expires_at,
+            &actor.actor,
+            now_secs(),
+        );
+        let invited = match created {
+            Ok(true) => Ok(true),
+            // Účet existuje: obnovit jde jen čekající pozvánku,
+            // aktivnímu účtu pozvánka heslo nepřepíše.
+            Ok(false) => {
+                state
+                    .db
+                    .refresh_admin_invite(&email, role, &token_hash, expires_at, &actor.actor)
+            }
+            Err(err) => Err(err),
+        };
+        match invited {
+            Ok(true) => {
+                tracing::info!(
+                    email,
+                    role = role.as_str(),
+                    "pozvánka do dashboardu vytvořena"
+                );
+                audit(
+                    &state,
+                    &actor,
+                    "admin_account_invite",
+                    &format!("email={email} role={}", role.as_str()),
+                );
+                json_response(
+                    StatusCode::OK,
+                    json!({
+                        "ok": true,
+                        "email": email,
+                        "role": role.as_str(),
+                        "invite_path": format!("/dashboard/invite?token={token}"),
+                        "expires_at": expires_at,
+                    }),
+                )
+            }
+            Ok(false) => error_response(
+                StatusCode::CONFLICT,
+                "Účet s tímto e-mailem už existuje a je aktivní.",
+            ),
+            Err(err) => {
+                tracing::error!(%err, "vytvoření pozvánky selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/security/accounts/role {email, role}
+/// – změní roli jiného účtu. Vlastní roli si admin nemění
+/// a posledního admina degradovat nelze.
+async fn security_accounts_role(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let parsed = parse_body(&body);
+    let email = parsed.email.unwrap_or_default().trim().to_lowercase();
+    let Some(role) = parsed.role.as_deref().and_then(AdminRole::parse) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Role musí být admin, nebo moderator.",
+        );
+    };
+    if email == actor.actor {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Vlastní roli si změnit nelze, požádejte jiného admina.",
+        );
+    }
+    blocking(move || match state.db.set_admin_role(&email, role) {
+        Ok(AdminAccountChange::Done) => {
+            audit(
+                &state,
+                &actor,
+                "admin_account_role",
+                &format!("email={email} role={}", role.as_str()),
+            );
+            json_response(StatusCode::OK, json!({ "ok": true }))
+        }
+        Ok(AdminAccountChange::NotFound) => {
+            error_response(StatusCode::NOT_FOUND, "Účet neexistuje.")
+        }
+        Ok(AdminAccountChange::LastAdmin) => {
+            error_response(StatusCode::CONFLICT, "Posledního admina nelze degradovat.")
+        }
+        Err(err) => {
+            tracing::error!(%err, "změna role účtu selhala");
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/security/accounts/delete {email}
+/// – odebere jiný účet (i čekající pozvánku). Vlastní účet
+/// ani posledního admina smazat nelze; session odebraného
+/// účtu přestane platit okamžitě.
+async fn security_accounts_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let actor = match require_full_admin(&state, &headers) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let email = parse_body(&body)
+        .email
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    if email == actor.actor {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Vlastní účet smazat nelze, požádejte jiného admina.",
+        );
+    }
+    blocking(
+        move || match state.db.delete_admin_account_by_email(&email) {
+            Ok(AdminAccountChange::Done) => {
+                state
+                    .admin_sessions
+                    .lock()
+                    .expect("admin sessions mutex je otrávený")
+                    .retain(|_, (_, session_email)| *session_email != email);
+                audit(
+                    &state,
+                    &actor,
+                    "admin_account_delete",
+                    &format!("email={email}"),
+                );
+                json_response(StatusCode::OK, json!({ "ok": true }))
+            }
+            Ok(AdminAccountChange::NotFound) => {
+                error_response(StatusCode::NOT_FOUND, "Účet neexistuje.")
+            }
+            Ok(AdminAccountChange::LastAdmin) => {
+                error_response(StatusCode::CONFLICT, "Posledního admina nelze smazat.")
+            }
+            Err(err) => {
+                tracing::error!(%err, "smazání účtu dashboardu selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        },
+    )
+    .await
+}
+
+/// GET /dashboard/invite?token=… – stránka přijetí pozvánky.
+/// Token se ověří až při odeslání hesla; stránka sama nic
+/// neprozradí (ani zda token platí).
+async fn invite_page(headers: HeaderMap) -> Response {
+    render(InvitePage {
+        ui: Ui::from_headers(&headers),
+    })
+}
+
+/// POST /dashboard/invite/accept {token, password,
+/// password_confirm} – pozvaný si nastaví vlastní heslo.
+/// Token je jednorázový a po 7 dnech vyprší; po přijetí je
+/// účet rovnou přihlášený (2FA si může zapnout v Zabezpečení).
+async fn invite_accept(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let parsed = parse_body(&body);
+    let token = parsed.token.unwrap_or_default();
+    let password = parsed.password.unwrap_or_default();
+    let confirm = parsed.password_confirm.unwrap_or_default();
+    // Rate limit podle IP a hashe tokenu (token se neloguje).
+    let keys = rate_limit_keys(&headers, &admin_auth::invite_token_hash(&token));
+    if let Some(response) = check_rate_limit(&state, &keys) {
+        return response;
+    }
+    if token.trim().is_empty() {
+        return error_response(StatusCode::BAD_REQUEST, "Chybí pozvánkový odkaz.");
+    }
+    if password.chars().count() < admin_auth::MIN_PASSWORD_LEN {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "Heslo musí mít aspoň {} znaků.",
+                admin_auth::MIN_PASSWORD_LEN
+            ),
+        );
+    }
+    if password != confirm {
+        return error_response(StatusCode::BAD_REQUEST, "Hesla se neshodují.");
+    }
+    blocking(move || {
+        let hash = match admin_auth::hash_password(&password) {
+            Ok(hash) => hash,
+            Err(err) => {
+                tracing::error!(%err, "hashování hesla pozvánky selhalo");
+                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
+            }
+        };
+        let token_hash = admin_auth::invite_token_hash(&token);
+        match state.db.accept_admin_invite(&token_hash, &hash, now_secs()) {
+            Ok(Some(account)) => {
+                record_login_success(&state, &keys);
+                audit(
+                    &state,
+                    &AdminIdentity::account(&account.email, account.role),
+                    "admin_invite_accepted",
+                    "",
+                );
+                let session = create_session(&state, &account.email);
+                (
+                    StatusCode::OK,
+                    [(header::SET_COOKIE, session_cookie(&state, &session))],
+                    axum::Json(json!({ "ok": true, "email": account.email })),
+                )
+                    .into_response()
+            }
+            Ok(None) => {
+                record_login_failure(&state, &keys, "", "neplatná pozvánka");
+                error_response(
+                    StatusCode::UNAUTHORIZED,
+                    "Pozvánka je neplatná, použitá, nebo vypršela. Požádejte admina o novou.",
+                )
+            }
+            Err(err) => {
+                tracing::error!(%err, "přijetí pozvánky selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        }
+    })
+    .await
+}
+
 /// GET /dashboard/api/audit?limit=200 – poslední záznamy
-/// audit logu admin akcí (nejnovější první), jen pro admina.
+/// audit logu admin akcí (nejnovější první), pro přihlášený
+/// účet (admin i moderátor) a `x-admin-key`.
 async fn audit_list(
     State(state): State<AppState>,
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    if !is_admin(&state, &headers) {
-        return admin_unauthorized();
+    if let Err(response) = require_staff(&state, &headers) {
+        return response;
     }
     let limit: i64 = query
         .get("limit")
@@ -1317,6 +1822,7 @@ async fn audit_list(
                 "data": entries.iter().map(|e| json!({
                     "id": e.id,
                     "actor": e.actor,
+                    "role": e.role,
                     "action": e.action,
                     "detail": e.detail,
                     "created_at": e.created_at,
@@ -1359,11 +1865,23 @@ pub fn router() -> Router<AppState> {
         .route("/logins", get(logins_page))
         .route("/stats", get(stats_page))
         .route("/setup", post(setup))
+        .route("/invite", get(invite_page))
+        .route("/invite/accept", post(invite_accept))
         .route("/login", post(login))
         .route("/login/totp", post(login_totp))
         .route("/logout", post(logout))
         .route("/api/audit", get(audit_list))
         .route("/api/security/status", get(security_status))
+        .route("/api/security/accounts", get(security_accounts_list))
+        .route(
+            "/api/security/accounts/invite",
+            post(security_accounts_invite),
+        )
+        .route("/api/security/accounts/role", post(security_accounts_role))
+        .route(
+            "/api/security/accounts/delete",
+            post(security_accounts_delete),
+        )
         .route("/api/security/password", post(security_password))
         .route("/api/security/totp/enable", post(security_totp_enable))
         .route("/api/security/totp/confirm", post(security_totp_confirm))

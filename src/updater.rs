@@ -580,6 +580,7 @@ async fn install(state: &AppState, update: &AvailableUpdate) -> Result<(), Updat
         crate::backup_remote::report_backup_failure(
             state,
             "system",
+            "system",
             "záloha před aktualizací",
             &err.to_string(),
         );
@@ -588,7 +589,7 @@ async fn install(state: &AppState, update: &AvailableUpdate) -> Result<(), Updat
     tracing::info!(backup = %backup.name, "záloha před aktualizací hotová");
     // Best-effort upload mimo server; restart po aktualizaci ho
     // může přerušit, lokální záloha tím není dotčená.
-    crate::backup_remote::spawn_after_backup_created(state, "system", &backup.name);
+    crate::backup_remote::spawn_after_backup_created(state, "system", "system", &backup.name);
 
     // Nahrazení binárky (a launcheru, pokud je vedle serveru).
     let exe = std::env::current_exe()?;

@@ -51,8 +51,8 @@ pub struct AppState {
     pub running: Arc<AtomicBool>,
     /// Cesta ke config souboru pro dashboard (čtení/úprava konfigurace).
     pub config_path: Arc<PathBuf>,
-    /// Přihlášení admin dashboardu: náhodný session token →
-    /// (čas vytvoření, e-mail admina pro audit log).
+    /// Přihlášení do dashboardu: náhodný session token →
+    /// (čas vytvoření, e-mail účtu; role se čte z DB).
     /// Cookie tedy neobsahuje samotný admin_key jako v originálu.
     pub admin_sessions: Arc<Mutex<HashMap<String, (Instant, String)>>>,
     /// Čekající druhé kroky přihlášení (heslo OK, čeká se na

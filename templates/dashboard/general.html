@@ -24,11 +24,15 @@
     <div class="stat-label">{{ ui.t.connected_users }}</div><div class="stat-value" id="connected-div">{{ ui.t.loading }}</div>
   </div></div>
 </div>
+{% if is_full_admin %}
 <div class="dash-row">
   <button onclick="setRunning(true)">{{ ui.t.start_server }}</button>
   <button onclick="setRunning(false)">{{ ui.t.stop_server }}</button>
   <span class="dash-msg" id="msg"></span>
 </div>
+{% else %}
+<p class="dash-msg" id="msg"></p>
+{% endif %}
 <h2>{{ ui.t.updates }}</h2>
 <div class="stats-grid">
   <div class="stat-card"><div class="stat-content">
@@ -46,8 +50,10 @@
   <span class="dash-msg" id="tsto-msg"></span>
 </div>
 <div class="dash-row">
+  {% if is_full_admin %}
   <button onclick="checkUpdates()">{{ ui.t.check_updates }}</button>
   <button id="apply-btn" onclick="applyUpdate()" disabled>{{ ui.t.update_now }}</button>
+  {% endif %}
   <span class="dash-msg" id="update-msg"></span>
 </div>
 {% endblock %}
@@ -72,7 +78,8 @@ async function loadUpdate(){
   document.getElementById('mode-div').textContent = r.data.mode + ' / ' + r.data.channel;
   const avail = r.data.available;
   document.getElementById('available-div').textContent = avail ? avail.version : '–';
-  document.getElementById('apply-btn').disabled = !avail || r.data.busy || r.data.in_docker;
+  const applyBtn = document.getElementById('apply-btn');
+  if (applyBtn) applyBtn.disabled = !avail || r.data.busy || r.data.in_docker;
   let note = '';
   if (r.data.restarting) note = 'Aktualizace nainstalována, server se restartuje…';
   else if (r.data.busy) note = 'Pracuji…';

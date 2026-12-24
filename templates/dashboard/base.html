@@ -22,11 +22,11 @@
     <li class="navbar-item"><a href="/dashboard/players"><span>{{ ui.t.nav_players }}</span></a></li>
     <li class="navbar-item"><a href="/dashboard/savefiles"><span>{{ ui.t.nav_savefiles }}</span></a></li>
     <li class="navbar-item"><a href="/dashboard/backups"><span>{{ ui.t.nav_backups }}</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/config"><span>{{ ui.t.nav_config }}</span></a></li>
+    <li class="navbar-item" data-admin-only><a href="/dashboard/config"><span>{{ ui.t.nav_config }}</span></a></li>
     <li class="navbar-item"><a href="/dashboard/logs"><span>{{ ui.t.nav_logs }}</span></a></li>
     <li class="navbar-item"><a href="/dashboard/security"><span>{{ ui.t.nav_security }}</span></a></li>
     <li class="navbar-item"><a href="/dashboard/audit"><span>{{ ui.t.nav_audit }}</span></a></li>
-    <li class="navbar-item"><a href="/dashboard/bulk"><span>{{ ui.t.nav_bulk }}</span></a></li>
+    <li class="navbar-item" data-admin-only><a href="/dashboard/bulk"><span>{{ ui.t.nav_bulk }}</span></a></li>
     <li class="navbar-item"><a href="/dashboard/logins"><span>{{ ui.t.nav_logins }}</span></a></li>
     <li class="navbar-item"><a href="/dashboard/stats"><span>{{ ui.t.nav_stats }}</span></a></li>
   </ul>
@@ -68,6 +68,13 @@ async function api(path, opts) {
   return {status: res.status, ok: res.ok, text, data};
 }
 function esc(s){return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+// Sekce jen pro plného admina moderátorovi v menu schováme;
+// server oprávnění vynucuje i tak (403).
+fetch('/dashboard/api/security/status').then(r => r.ok ? r.json() : null).then(d => {
+  if (d && d.role !== 'admin') {
+    document.querySelectorAll('[data-admin-only]').forEach(el => el.hidden = true);
+  }
+}).catch(() => {});
 async function adminLogout(){
   await fetch('/dashboard/logout', {method:'POST'});
   location.href = '/dashboard';

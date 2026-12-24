@@ -98,7 +98,8 @@ Server standardně naslouchá na portu 4242:
   `friends/inviteFriend|confirmInvitation|deleteFriend`
 - DLC soubory pod `/dlc/...` (adresář `dlc_directory`), chybějící
   se při nastavené `dlc_upstream_url` stáhnou jen z ní do cache
-- `GET /metrics` → Prometheus metriky (standardně jen pro admina,
+- `GET /metrics` → Prometheus metriky (standardně jen pro
+  přihlášený účet dashboardu / admina,
   hlavička `x-admin-key`; `metrics_require_admin = false` vrací
   veřejné chování originálu)
 - Admin dashboard na `/dashboard` (přehled, event, uživatelé,
@@ -206,7 +207,8 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   Authorization hlavička vrací 400 (originál spadl/neodpověděl).
 - Admin routy (`/mh/games/admin/resetTimers/...` a
   `admin/inspectLand/...`) už nejsou veřejné jako v originálu:
-  vyžadují admin session z dashboardu, nebo hlavičku `x-admin-key`.
+  vyžadují session z dashboardu (admin i moderátor – reset
+  timerů je bezpečná akce), nebo hlavičku `x-admin-key`.
 - Vědomé opravy bugů originálu: currency používá `starting_donuts`
   i v GET (originál četl neexistující `initialDonutAmount`),
   extraLandUpdate pracuje s právě odvozenou cestou k měně (originál
@@ -226,28 +228,59 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   a vložené do binárky. Cesty `/dashboard`, `/userdash` a tvary
   většiny JSON odpovědí zůstávají kompatibilní s originálem.
 - Přihlášení do admin dashboardu je e-mailem a heslem. Při prvním
-  spuštění bez admin účtu dashboard nabídne setup formulář
+  spuštění bez účtu dashboard nabídne setup formulář
   (e-mail, heslo aspoň 10 znaků); setup endpoint funguje, jen
-  dokud žádný účet neexistuje. Heslo se ukládá jen jako argon2id
-  hash v tabulce `AdminAccount` v `users.db`. V sekci
-  **Zabezpečení** (`/dashboard/security`) jde heslo změnit a
-  zapnout dvoufázové ověření (2FA): TOTP kód z autentizační
-  aplikace (QR kód i ruční zadání secretu) a 8 jednorázových
-  záložních kódů, které se zobrazí jen jednou (v DB jsou jen
-  jejich SHA-256 hashe). Přihlášení s 2FA má druhý krok pro
+  dokud žádný účet neexistuje, a vytvoří prvního admina. Heslo
+  se ukládá jen jako argon2id hash v tabulce `AdminAccount`
+  v `users.db`. V sekci **Zabezpečení** (`/dashboard/security`)
+  jde vlastní heslo změnit a zapnout dvoufázové ověření (2FA):
+  TOTP kód z autentizační aplikace (QR kód i ruční zadání
+  secretu) a 8 jednorázových záložních kódů, které se zobrazí
+  jen jednou (v DB jsou jen jejich SHA-256 hashe). Heslo i 2FA
+  má každý účet vlastní. Přihlášení s 2FA má druhý krok pro
   6místný kód, nebo záložní kód. Neúspěšná přihlášení omezuje
   rate limiter: po 5 neúspěších se IP i e-mail zamknou na
   15 minut. Cookie `adminSession` obsahuje jen náhodný
   server-side session token (platnost 48 h), je HttpOnly a
   SameSite=Strict; logout session na serveru ruší.
+- **Více účtů s rolemi**: účtů dashboardu může být víc, každý
+  s rolí `admin` (smí vše) nebo `moderator` (jen čtení
+  a bezpečné akce: ban/odbanování a whitelist hráčů, nastavení
+  donutů, reset timerů, event a plánování eventů, vytvoření
+  zálohy, vlastní heslo a 2FA). Moderátor nesmí konfiguraci
+  (ani číst), obnovu ani mazání záloh, mazání hráčů/měst/logů,
+  úpravu identity hráče, import města, hromadné akce,
+  start/stop/restart serveru, aktualizace ani správu účtů –
+  vynuceno na serveru (API i stránky vrací `403`, menu položky
+  se moderátorovi navíc skryjí). Stávající účet z doby před
+  rolemi se při migraci databáze stane prvním adminem (heslo
+  i 2FA fungují dál). Další účty přidává admin v sekci
+  **Zabezpečení → Účty dashboardu** pozvánkou: server vytvoří
+  jednorázový odkaz `/dashboard/invite?token=…` (platnost
+  7 dní, v DB je jen SHA-256 hash tokenu, odkaz se ukáže jen
+  jednou), který admin pozvanému předá bezpečnou cestou;
+  pozvaný si na odkazu nastaví vlastní heslo (admin ho nikdy
+  nevidí) a je rovnou přihlášený. Čekající pozvánku jde
+  obnovit novým odkazem; aktivnímu účtu pozvánka heslo
+  nepřepíše. Admin tamtéž mění role a odebírá účty – vlastní
+  roli/účet si změnit nemůže a posledního admina nelze
+  degradovat ani smazat. Role se při každém požadavku čte
+  z databáze, takže povýšení/degradace/odebrání platí okamžitě
+  i pro existující session. API: `GET
+  /dashboard/api/security/accounts`, `POST
+  .../accounts/invite|role|delete` (jen admin), `POST
+  /dashboard/invite/accept` (přijetí pozvánky).
 - `admin_key` z konfigurace už neslouží k přihlášení v prohlížeči,
   zůstává jen pro API klienty přes hlavičku `x-admin-key`
-  (skripty, metriky), porovnává se v konstantním čase. Původní
-  cookie `adminKey` už nefunguje. Nouzový reset admin účtu
+  (skripty, metriky), porovnává se v konstantním čase a má práva
+  plného admina (v auditu jako actor `x-admin-key`, role
+  `admin`; nastavení zabezpečení přes klíč míří na první admin
+  účet). Původní cookie `adminKey` už nefunguje. Nouzový reset
   (zapomenuté heslo i 2FA): v `config.toml` nastav
-  `admin_reset = true` a restartuj server – účet se při startu
-  smaže a dashboard znovu nabídne setup. Po vytvoření nového
-  účtu `admin_reset` zase vypni, jinak se účet smaže při každém
+  `admin_reset = true` a restartuj server – při startu se smažou
+  **všechny** účty dashboardu (admini i moderátoři) a dashboard
+  znovu nabídne setup prvního admina. Po vytvoření nového účtu
+  `admin_reset` zase vypni, jinak se účty smažou při každém
   startu.
 - User dashboard používá cookie `userToken` s `UserAccessToken`
   hráče (HttpOnly, SameSite=Strict) jako originál. Ověřovací kód
@@ -322,10 +355,13 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   (server za reverse proxy/tunelem), jinak ze skutečné
   adresy spojení.
 - **Audit log admin akcí** v tabulce `AdminAuditLog`
-  v `users.db`: kdo (e-mail admina, nebo `x-admin-key` pro
-  API klienty), co, kdy a detail bez citlivých dat (nikdy
-  hesla, kódy ani secrety; u změn konfigurace jen názvy
-  klíčů). Loguje se setup/login/logout, změna hesla a 2FA,
+  v `users.db`: kdo (e-mail účtu, `x-admin-key` pro API
+  klienty, nebo `system`), s jakou rolí (`admin`/`moderator`/
+  `system`; starší záznamy roli nemají), co, kdy a detail bez
+  citlivých dat (nikdy hesla, kódy, secrety ani pozvánkové
+  tokeny; u změn konfigurace jen názvy klíčů). Loguje se
+  setup/login/logout, pozvánky, přijetí pozvánky, změny rolí
+  a odebrání účtů, změna hesla a 2FA,
   změny konfigurace, start/stop/restart serveru, zálohy
   (vytvoření/smazání/obnova), kontrola a instalace
   aktualizace, uživatelské akce (úprava, mazání, donuty,
@@ -335,7 +371,7 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   (včetně automatického zapnutí/vypnutí plánem, actor `system`). Drží se posledních 10 000 záznamů.
   Zobrazení: sekce **Audit log** v dashboardu
   (`/dashboard/audit`), API `GET /dashboard/api/audit?limit=200`
-  (jen pro admina).
+  (přihlášený účet libovolné role, nebo `x-admin-key`).
 
 ### Status stránka a průvodce prvním spuštěním
 

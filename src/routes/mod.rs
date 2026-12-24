@@ -130,4 +130,6 @@ mod tests_ops;
 #[cfg(test)]
 mod tests_players;
 #[cfg(test)]
+mod tests_roles;
+#[cfg(test)]
 mod tests_security;

@@ -33,11 +33,14 @@ starting_uid = 1000000000000
 starting_mid = "3042000000000000"
 # Prázdný admin_key se při prvním startu vygeneruje a uloží do config.toml.
 # Slouží jen pro API hlavičku x-admin-key (skripty, metriky); do
-# dashboardu se přihlašuje e-mailem a heslem (setup při prvním spuštění).
+# dashboardu se přihlašuje e-mailem a heslem (setup při prvním spuštění;
+# x-admin-key má práva plného admina, další účty s rolemi admin/moderator
+# přidává admin pozvánkou v sekci Zabezpečení).
 admin_key = ""
-# Nouzový reset admin účtu dashboardu: true při startu smaže účet
-# (e-mail/heslo/2FA) a dashboard znovu nabídne setup. Po resetu
-# zase vypnout, jinak se účet smaže při každém startu.
+# Nouzový reset účtů dashboardu: true při startu smaže VŠECHNY účty
+# (adminy i moderátory, e-mail/heslo/2FA) a dashboard znovu nabídne
+# setup prvního admina. Po resetu zase vypnout, jinak se účty smažou
+# při každém startu.
 admin_reset = false
 # Podpisový klíč id_token JWT. Výchozí hodnota (když klíč chybí) je veřejný
 # klíč z originálu, který očekává herní klient; změna může rozbít login.

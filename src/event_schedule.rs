@@ -185,7 +185,10 @@ pub fn reconcile(state: &AppState, now: i64) {
 }
 
 fn audit_system(state: &AppState, action: &str, detail: &str, now: i64) {
-    if let Err(err) = state.db.insert_audit_log("system", action, detail, now) {
+    if let Err(err) = state
+        .db
+        .insert_audit_log("system", "system", action, detail, now)
+    {
         tracing::error!(%err, action, "zápis do audit logu selhal");
     }
 }

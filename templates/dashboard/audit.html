@@ -8,8 +8,8 @@
   <span class="dash-msg" id="msg"></span>
 </div>
 <table class="dash-table">
-  <thead><tr><th>{{ ui.t.col_when }}</th><th>{{ ui.t.col_who }}</th><th>{{ ui.t.col_action }}</th><th>{{ ui.t.col_detail }}</th></tr></thead>
-  <tbody id="audit-rows"><tr><td colspan="4">{{ ui.t.loading }}</td></tr></tbody>
+  <thead><tr><th>{{ ui.t.col_when }}</th><th>{{ ui.t.col_who }}</th><th>{{ ui.t.col_role }}</th><th>{{ ui.t.col_action }}</th><th>{{ ui.t.col_detail }}</th></tr></thead>
+  <tbody id="audit-rows"><tr><td colspan="5">{{ ui.t.loading }}</td></tr></tbody>
 </table>
 {% endblock %}
 {% block scripts %}
@@ -24,12 +24,13 @@ async function loadAudit(){
   }
   document.getElementById('msg').textContent = '';
   if (!r.data.data.length) {
-    tbody.innerHTML = '<tr><td colspan="4">' + T.auditEmpty + '</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5">' + T.auditEmpty + '</td></tr>';
     return;
   }
   tbody.innerHTML = r.data.data.map(e =>
     '<tr><td>' + esc(new Date(e.created_at * 1000).toLocaleString()) + '</td>' +
     '<td>' + esc(e.actor) + '</td>' +
+    '<td>' + esc(e.role || '–') + '</td>' +
     '<td>' + esc(e.action) + '</td>' +
     '<td>' + esc(e.detail) + '</td></tr>'
   ).join('');

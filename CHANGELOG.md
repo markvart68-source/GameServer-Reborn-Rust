@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Více účtů admin dashboardu s rolemi: `admin` smí vše,
+  `moderator` jen čtení a bezpečné akce (ban/whitelist,
+  donuty, reset timerů, event a jeho plánování, vytvoření
+  zálohy, vlastní heslo/2FA) – konfigurace, restore/mazání,
+  hromadné akce, start/stop/restart, aktualizace a správa
+  účtů vrací moderátorovi 403 (vynuceno na serveru, menu
+  a tlačítka se mu navíc skryjí). Stávající účet se aditivní
+  migrací `AdminAccount` stane prvním adminem (heslo i 2FA
+  beze změny). Admin přidává účty v Zabezpečení pozvánkou
+  s jednorázovým odkazem `/dashboard/invite?token=…`
+  (platnost 7 dní, v DB jen SHA-256 hash tokenu), heslo si
+  pozvaný nastaví sám; tamtéž mění role a odebírá účty
+  (vlastní roli/účet změnit nelze, posledního admina nelze
+  degradovat ani smazat, změny platí okamžitě i pro
+  existující session). 2FA i heslo per účet, `x-admin-key`
+  má práva plného admina, audit log nově nese aktéra i roli
+  (včetně pozvánek a změn účtů). Setup funguje dál jen bez
+  jakéhokoli účtu; `admin_reset = true` při startu smaže
+  všechny účty a nabídne nový setup.
+
 - Volitelné HTTPS (výchozí vypnuto, HTTP pro herního klienta
   beze změny): `https_enabled = true` přidá druhý TLS listener
   (rustls) na `https_port` (výchozí 8443, musí se lišit od

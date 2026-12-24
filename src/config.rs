@@ -146,10 +146,11 @@ pub struct Config {
     pub starting_uid: i64,
     pub starting_mid: String,
     pub admin_key: String,
-    /// Nouzový reset admin účtu dashboardu: true při startu
-    /// smaže účet (e-mail/heslo/2FA) a dashboard znovu nabídne
-    /// setup. Po resetu volbu zase vypnout, jinak se účet
-    /// smaže při každém startu.
+    /// Nouzový reset účtů dashboardu: true při startu smaže
+    /// VŠECHNY účty (adminy i moderátory, e-mail/heslo/2FA)
+    /// a dashboard znovu nabídne setup prvního admina. Po
+    /// resetu volbu zase vypnout, jinak se účty smažou při
+    /// každém startu.
     pub admin_reset: bool,
     /// Podpisový klíč id_token JWT (HS256) z connect/token.
     /// Výchozí hodnota je veřejný klíč z originálu, který herní

@@ -41,12 +41,13 @@ pub enum BackupRemoteError {
 /// i autoupdateru; nikdy neblokuje ani nevrací chybu volajícímu.
 /// Interní `pre-restore` záloha se nenahrává (vzniká uvnitř
 /// obnovy pod maintenance zámkem).
-pub fn spawn_after_backup_created(state: &AppState, actor: &str, backup_name: &str) {
+pub fn spawn_after_backup_created(state: &AppState, actor: &str, role: &str, backup_name: &str) {
     if state.config.backup_remote_type == BackupRemoteType::Off {
         return;
     }
     let state = state.clone();
     let actor = actor.to_owned();
+    let role = role.to_owned();
     let backup_name = backup_name.to_owned();
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         tracing::error!(
@@ -67,6 +68,7 @@ pub fn spawn_after_backup_created(state: &AppState, actor: &str, backup_name: &s
                 audit(
                     &state,
                     &actor,
+                    &role,
                     "backup_remote_upload",
                     &format!(
                         "name={backup_name} type=webdav files={}",
@@ -84,6 +86,7 @@ pub fn spawn_after_backup_created(state: &AppState, actor: &str, backup_name: &s
                 audit(
                     &state,
                     &actor,
+                    &role,
                     "backup_remote_upload_failed",
                     &format!("name={backup_name} type=webdav error={err}"),
                 );
@@ -105,10 +108,17 @@ pub fn spawn_after_backup_created(state: &AppState, actor: &str, backup_name: &s
 /// nastavený příjemce a SMTP) e-mailové upozornění. Volá se
 /// z plánovače, dashboardu i autoupdateru; nikdy neblokuje
 /// déle než zápis do auditu.
-pub fn report_backup_failure(state: &AppState, actor: &str, context: &str, error: &str) {
+pub fn report_backup_failure(
+    state: &AppState,
+    actor: &str,
+    role: &str,
+    context: &str,
+    error: &str,
+) {
     audit(
         state,
         actor,
+        role,
         "backup_failed",
         &format!("context={context} error={error}"),
     );
@@ -130,8 +140,11 @@ pub fn report_backup_failure(state: &AppState, actor: &str, context: &str, error
     }
 }
 
-fn audit(state: &AppState, actor: &str, action: &str, detail: &str) {
-    if let Err(err) = state.db.insert_audit_log(actor, action, detail, now_secs()) {
+fn audit(state: &AppState, actor: &str, role: &str, action: &str, detail: &str) {
+    if let Err(err) = state
+        .db
+        .insert_audit_log(actor, role, action, detail, now_secs())
+    {
         tracing::error!(%err, action, "zápis do audit logu selhal");
     }
 }

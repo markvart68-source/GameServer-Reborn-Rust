@@ -1,10 +1,17 @@
-//! Přihlášení admin dashboardu e-mailem, heslem a 2FA (TOTP).
+//! Přihlášení do admin dashboardu e-mailem, heslem a 2FA (TOTP).
 //!
-//! Heslo se ukládá jen jako argon2id hash (PHC string), TOTP
-//! secret jako base32 a záložní kódy jen jako SHA-256 hashe.
-//! Samotný účet žije v tabulce `AdminAccount` v `users.db`
-//! (viz [`crate::db`]); tady jsou čisté pomocné funkce a
-//! rate limiter přihlašovacích pokusů.
+//! Účtů může být víc, každý s rolí [`AdminRole`]: `admin` smí
+//! vše, `moderator` jen číst a bezpečné akce (ban/whitelist,
+//! donuty, reset timerů, event, vytvoření zálohy) – nesmí
+//! konfiguraci, obnovu/mazání záloh, mazání hráčů/měst/logů,
+//! hromadné akce, start/stop/restart serveru, aktualizace ani
+//! správu účtů. Heslo se ukládá jen jako argon2id hash (PHC
+//! string), TOTP secret jako base32 a záložní kódy jen jako
+//! SHA-256 hashe. Účty žijí v tabulce `AdminAccount`
+//! v `users.db` (viz [`crate::db`]); nový účet zakládá admin
+//! pozvánkou s jednorázovým odkazem (v DB jen SHA-256 hash
+//! tokenu), heslo si pozvaný nastaví sám. Tady jsou čisté
+//! pomocné funkce a rate limiter přihlašovacích pokusů.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -20,6 +27,46 @@ pub const MIN_PASSWORD_LEN: usize = 10;
 pub const TOTP_ISSUER: &str = "GameServer-Reborn";
 /// Počet vygenerovaných záložních kódů.
 pub const RECOVERY_CODE_COUNT: usize = 8;
+/// Platnost pozvánkového odkazu pro nový účet (7 dní).
+pub const INVITE_TTL_SECS: i64 = 7 * 24 * 3600;
+
+/// Role účtu admin dashboardu. V DB se ukládá jako text
+/// (`admin` / `moderator`); neznámá hodnota se při čtení
+/// bere jako `moderator` (nejmenší oprávnění).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminRole {
+    Admin,
+    Moderator,
+}
+
+impl AdminRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AdminRole::Admin => "admin",
+            AdminRole::Moderator => "moderator",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_lowercase().as_str() {
+            "admin" => Some(AdminRole::Admin),
+            "moderator" => Some(AdminRole::Moderator),
+            _ => None,
+        }
+    }
+
+    pub fn is_admin(self) -> bool {
+        self == AdminRole::Admin
+    }
+}
+
+/// SHA-256 hash pozvánkového tokenu (v DB se ukládá jen hash,
+/// samotný token se ukáže adminovi jen jednou při vytvoření
+/// pozvánky a pozvaný ho použije v jednorázovém odkazu).
+pub fn invite_token_hash(token: &str) -> String {
+    let digest = Sha256::digest(token.trim().as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// Hash hesla argon2id (PHC string se solí a parametry).
 pub fn hash_password(password: &str) -> Result<String, String> {
@@ -39,8 +86,8 @@ pub fn verify_password(password: &str, stored_hash: &str) -> bool {
         .is_ok()
 }
 
-/// Jednoduchá validace e-mailu pro setup (jeden admin účet,
-/// e-mail slouží jen jako přihlašovací jméno).
+/// Jednoduchá validace e-mailu účtu dashboardu (e-mail
+/// slouží jako přihlašovací jméno).
 pub fn valid_email(email: &str) -> bool {
     let email = email.trim();
     if email.len() < 3 || email.len() > 254 || email.contains(char::is_whitespace) {
@@ -294,5 +341,19 @@ mod tests {
         // Úspěch zámek maže.
         limiter.record_success(&keys);
         assert!(limiter.locked_for(&keys).is_none());
+    }
+    #[test]
+    fn role_parse_and_invite_hash() {
+        assert_eq!(AdminRole::parse("admin"), Some(AdminRole::Admin));
+        assert_eq!(AdminRole::parse(" Moderator "), Some(AdminRole::Moderator));
+        assert_eq!(AdminRole::parse("superuser"), None);
+        assert!(AdminRole::Admin.is_admin());
+        assert!(!AdminRole::Moderator.is_admin());
+        assert_eq!(AdminRole::Admin.as_str(), "admin");
+        let hash = invite_token_hash("tajny-token");
+        assert_eq!(hash.len(), 64);
+        assert_ne!(hash, "tajny-token");
+        assert_eq!(hash, invite_token_hash("tajny-token"));
+        assert_ne!(hash, invite_token_hash("jiny-token"));
     }
 }
