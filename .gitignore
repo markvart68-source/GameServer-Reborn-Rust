@@ -1,7 +1,8 @@
 /target
 /launcher/target
 config.toml
-data/
+data/*
+!data/README.txt
 backups/
 dlc/*
 !dlc/README.txt

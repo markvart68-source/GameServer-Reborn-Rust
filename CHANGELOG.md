@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Složka `data/` je teď v repozitáři i v balíčcích stejně jako
+  `dlc/` (s `data/README.txt` česky i anglicky), takže je hned po
+  rozbalení vidět, kam server ukládá `users.db` a složky hráčů.
+  Server si ji dál vytváří sám při prvním startu, pokud chybí.
+
 ## v0.1.0-alpha.8 — 2026-12-24
 
 - **Anglická verze README** (`README.en.md`) jako plné zrcadlo
