@@ -86,7 +86,8 @@ fn sig_string(sig: &Value, key: &str) -> Option<String> {
 }
 
 /// Inicializace souborů nového hráče jako initializePlayerData:
-/// land zkopírovaný z prvního nalezeného template, prázdná currency.
+/// land zkopírovaný z prvního nalezeného template, donuty
+/// inicializované přes currency_store (donuts.txt + .currency).
 /// Vrací (landSavePath, currencySavePath) jako posix cesty.
 fn initialize_player_data(state: &AppState, mayhem_id: &str) -> Option<(String, String)> {
     let data_dir = &state.config.data_directory;
@@ -129,7 +130,8 @@ fn initialize_player_data(state: &AppState, mayhem_id: &str) -> Option<(String, 
                 std::fs::write(&land_path, [])?;
             }
         }
-        std::fs::write(&currency_path, [])?;
+        // Donuty: donuts.txt + .currency se starting_donuts.
+        crate::currency_store::load(mayhem_id, &currency_path, state.config.starting_donuts)?;
         Ok(())
     })();
     match result {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Donuty v editovatelném `data/<mayhemId>/donuts.txt`
+  (klíč=hodnota): ruční úprava `balance` se projeví bez restartu,
+  `.currency` protobuf se dál udržuje synchronizovaný a existující
+  hráči se migrují automaticky. Neplatný txt server neshodí.
 - Docker: `Dockerfile` (multi-stage, neprivilegovaný uživatel,
   healthcheck) a `docker-compose.yml` s volumes pro data, dlc,
   backups a config.toml – `docker compose up -d --build`.

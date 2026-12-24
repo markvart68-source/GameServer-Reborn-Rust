@@ -119,6 +119,32 @@ v pracovním adresáři (dashboard z něj čte logy) s rotací po
 a `GSR_LOG_KEEP`. Při startu se předchozí `latest.log` přesune
 na `.1` (originál ho mazal).
 
+## Donuty (donuts.txt)
+
+Zůstatek donutů každého hráče je v čitelném souboru
+`data/<mayhemId>/donuts.txt`, takže jde jednoduše upravit
+v textovém editoru i za běhu serveru:
+
+```ini
+# Donuty hráče – uprav číslo a ulož, server si ho načte
+# při dalším požadavku hry. Neměň názvy klíčů.
+balance=1234
+total_purchased=0
+total_awarded=1234
+created_at=1715911362
+updated_at=1798068000000
+```
+
+Stačí změnit `balance` (případně i `total_awarded`) a uložit –
+server soubor načítá při každém požadavku hry i dashboardu, restart
+není potřeba. Vedle něj se dál udržuje synchronizovaný protobuf
+`<mayhemId>.currency` jako v originálu (kompatibilita/záloha);
+herní protokol se nemění. Existujícím hráčům se `donuts.txt`
+vytvoří automaticky z jejich `.currency` souboru při prvním
+požadavku. Když je `donuts.txt` neplatný (např. nečíselný
+`balance`), server zaloguje warning, použije hodnotu z `.currency`
+a soubor nepřepíše – po opravě čísla se zase začne používat.
+
 ## Vývoj
 
 ```sh

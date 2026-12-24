@@ -18,14 +18,10 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use prost::Message;
 
-use super::common::{
-    authenticate, blocking, internal_error, now_ms, protobuf_bytes, protobuf_response,
-};
+use super::common::{authenticate, blocking, internal_error, now_ms, protobuf_response};
 use crate::app::AppState;
+use crate::currency_store;
 use crate::proto::data;
-
-/// Konstanta `createdAt` z originálu.
-const CURRENCY_CREATED_AT: i64 = 1_715_911_362;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -47,33 +43,6 @@ fn default_currency_path(data_directory: &Path, land_id: &str) -> PathBuf {
     data_directory
         .join(land_id)
         .join(format!("{land_id}.currency"))
-}
-
-/// Zajistí existenci měnového souboru s počáteční částkou.
-fn ensure_currency_file(
-    land_id: &str,
-    save_path: &Path,
-    starting_amount: i64,
-) -> std::io::Result<()> {
-    if let Ok(metadata) = std::fs::metadata(save_path)
-        && metadata.len() > 0
-    {
-        return Ok(());
-    }
-    if let Some(parent) = save_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let amount = starting_amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    let message = data::CurrencyData {
-        id: Some(land_id.to_owned()),
-        vc_total_purchased: Some(0),
-        vc_total_awarded: Some(amount),
-        vc_balance: Some(amount),
-        created_at: Some(CURRENCY_CREATED_AT),
-        updated_at: Some(now_ms()),
-        unverified: None,
-    };
-    std::fs::write(save_path, message.encode_to_vec())
 }
 
 /// Vyřeší cestu k měnovému souboru a případně ji uloží do DB.
@@ -98,7 +67,7 @@ fn resolve_currency_path(
     }
 }
 
-/// GET protocurrency – raw bajty měnového souboru.
+/// GET protocurrency – protobuf CurrencyData z donuts.txt/.currency.
 async fn get_currency(
     State(state): State<AppState>,
     AxumPath(land_id): AxumPath<String>,
@@ -114,12 +83,10 @@ async fn get_currency(
             Ok(path) => path,
             Err(response) => return response,
         };
-        if let Err(err) = ensure_currency_file(&land_id, &save_path, state.config.starting_donuts) {
-            tracing::error!(%err, path = %save_path.display(), "inicializace měny selhala");
-            return internal_error();
-        }
-        match std::fs::read(&save_path) {
-            Ok(bytes) => protobuf_bytes(bytes),
+        // Zdroj pravdy je donuts.txt (ruční editace), hra dál
+        // dostává protobuf CurrencyData jako originál.
+        match currency_store::load(&land_id, &save_path, state.config.starting_donuts) {
+            Ok(donuts) => protobuf_response(&donuts.to_protobuf(&land_id)),
             Err(err) => {
                 tracing::error!(%err, path = %save_path.display(), "čtení měny selhalo");
                 internal_error()
@@ -157,11 +124,6 @@ async fn extra_land_update(
             Ok(path) => path,
             Err(response) => return response,
         };
-        if let Err(err) = ensure_currency_file(&land_id, &save_path, state.config.starting_donuts) {
-            tracing::error!(%err, path = %save_path.display(), "inicializace měny selhala");
-            return internal_error();
-        }
-
         let message = match data::ExtraLandMessage::decode(body.as_ref()) {
             Ok(message) => message,
             Err(err) => {
@@ -169,21 +131,14 @@ async fn extra_land_update(
                 return internal_error();
             }
         };
-        let currency_bytes = match std::fs::read(&save_path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                tracing::error!(%err, path = %save_path.display(), "čtení měny selhalo");
-                return internal_error();
-            }
-        };
-        let currency = match data::CurrencyData::decode(currency_bytes.as_slice()) {
-            Ok(currency) => currency,
-            Err(err) => {
-                tracing::error!(%err, land_id, "CurrencyData nelze dekódovat");
-                return internal_error();
-            }
-        };
-
+        let currency =
+            match currency_store::load(&land_id, &save_path, state.config.starting_donuts) {
+                Ok(donuts) => donuts,
+                Err(err) => {
+                    tracing::error!(%err, path = %save_path.display(), "čtení měny selhalo");
+                    return internal_error();
+                }
+            };
         let donut_delta: i64 = message
             .currency_delta
             .iter()
@@ -199,18 +154,15 @@ async fn extra_land_update(
             .collect();
 
         // Jako originál: vcBalance := nový vcTotalAwarded.
-        let new_total = i64::from(currency.vc_total_awarded.unwrap_or(0)) + donut_delta;
+        let new_total = i64::from(currency.total_awarded) + donut_delta;
         let new_total_i32 = new_total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        let updated = data::CurrencyData {
-            id: currency.id,
-            vc_total_purchased: currency.vc_total_purchased,
-            vc_total_awarded: Some(new_total_i32),
-            vc_balance: Some(new_total_i32),
-            created_at: Some(CURRENCY_CREATED_AT),
-            updated_at: Some(now_ms()),
-            unverified: None,
+        let updated = currency_store::Donuts {
+            balance: new_total_i32,
+            total_awarded: new_total_i32,
+            updated_at: now_ms(),
+            ..currency
         };
-        if let Err(err) = std::fs::write(&save_path, updated.encode_to_vec()) {
+        if let Err(err) = currency_store::save(&land_id, &save_path, &updated) {
             tracing::error!(%err, path = %save_path.display(), "zápis měny selhal");
             return internal_error();
         }

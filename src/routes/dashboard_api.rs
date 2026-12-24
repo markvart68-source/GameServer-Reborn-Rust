@@ -23,7 +23,6 @@ use axum::extract::{Multipart, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use prost::Message;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -32,7 +31,6 @@ use super::dashboard::{admin_unauthorized, cookie_value, is_admin};
 use crate::app::AppState;
 use crate::config::Config;
 use crate::db::UserRecord;
-use crate::proto::data;
 
 fn json_body(body: &Bytes) -> Value {
     serde_json::from_slice(body).unwrap_or_else(|_| json!({}))
@@ -398,23 +396,20 @@ async fn savefiles_set_donuts(
         let Some(path) = currency_path(&state, &user) else {
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
         };
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
-            && let Err(err) = std::fs::create_dir_all(parent)
-        {
-            tracing::error!(%err, "vytvoření adresáře měny selhalo");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
-        }
+        // Zapisuje donuts.txt i .currency; ostatní pole zachová.
+        let mut donuts_state =
+            match crate::currency_store::load(&mayhem_id, &path, state.config.starting_donuts) {
+                Ok(donuts_state) => donuts_state,
+                Err(err) => {
+                    tracing::error!(%err, "načtení měny selhalo");
+                    return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
+                }
+            };
         let amount = donuts.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        let message = data::CurrencyData {
-            id: Some(mayhem_id.clone()),
-            vc_total_purchased: Some(0),
-            vc_total_awarded: Some(amount),
-            vc_balance: Some(amount),
-            created_at: Some(1_700_000_000_000),
-            updated_at: Some(now_ms()),
-            unverified: None,
-        };
-        match std::fs::write(&path, message.encode_to_vec()) {
+        donuts_state.balance = amount;
+        donuts_state.total_awarded = amount;
+        donuts_state.updated_at = now_ms();
+        match crate::currency_store::save(&mayhem_id, &path, &donuts_state) {
             Ok(()) => (StatusCode::OK, "Donuts updated").into_response(),
             Err(err) => {
                 tracing::error!(%err, "zápis měny selhal");
@@ -436,10 +431,9 @@ async fn savefiles_get(State(state): State<AppState>, headers: HeaderMap, body: 
                 .iter()
                 .map(|u| {
                     let donuts = currency_path(&state, u)
-                        .and_then(|path| std::fs::read(path).ok())
-                        .and_then(|bytes| data::CurrencyData::decode(bytes.as_slice()).ok())
-                        .and_then(|c| c.vc_balance)
-                        .map(i64::from)
+                        .map(|path| {
+                            crate::currency_store::peek_balance(&path, state.config.starting_donuts)
+                        })
                         .unwrap_or(state.config.starting_donuts);
                     json!({
                         "UserName": u.user_name,

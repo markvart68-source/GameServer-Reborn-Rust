@@ -16,6 +16,7 @@
 pub mod app;
 pub mod backup;
 pub mod config;
+pub mod currency_store;
 pub mod db;
 pub mod email;
 pub mod file_cache;
