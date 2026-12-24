@@ -196,7 +196,8 @@ a:hover {
   display: block;
 }
 
-.ud-avatar-img[hidden] {
+.ud-avatar-img[hidden],
+.ud-avatar[hidden] {
   display: none;
 }
 

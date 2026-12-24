@@ -38,12 +38,12 @@ Live console – server logs in real time right in the dashboard:
 
 ![Live console](docs/screenshots/admin-console.png)
 
-Player management:
+Player management with avatars:
 
 ![Players](docs/screenshots/admin-players.png)
 
-User dashboard for players – account, town import/export, leaderboard
-and friends:
+User dashboard for players – account and avatar, town import/export,
+leaderboard and friends:
 
 ![User dashboard](docs/screenshots/user-dashboard.png)
 

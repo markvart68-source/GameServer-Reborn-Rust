@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Oprava hlavičky user dashboardu: po nahrání avataru se už
+  vedle něj neukazuje i kolečko s počátečním písmenem jména
+  (CSS `.ud-avatar` přebíjelo atribut `hidden`). Ukázky
+  v README jsou pořízené znovu v tmavém režimu a s avatary
+  demo hráčů.
+
 ## v0.1.0-alpha.7 — 2026-12-24
 
 - **Avatary hráčů** i pro hru: hráč si v user dashboardu

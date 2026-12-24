@@ -35,11 +35,11 @@ Admin dashboard – přehled serveru, průvodce prvním spuštěním a aktualiza
 
 ![Živá konzole](docs/screenshots/admin-console.png)
 
-Správa hráčů:
+Správa hráčů s avatary:
 
 ![Hráči](docs/screenshots/admin-players.png)
 
-User dashboard pro hráče – účet, import/export města, žebříček a přátelé:
+User dashboard pro hráče – účet a avatar, import/export města, žebříček a přátelé:
 
 ![User dashboard](docs/screenshots/user-dashboard.png)
 
