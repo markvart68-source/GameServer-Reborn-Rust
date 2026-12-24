@@ -183,16 +183,40 @@ fn spawn_backup_scheduler(state: AppState) {
 
 async fn run_scheduled_backup(state: &AppState, reason: &'static str) {
     let state = state.clone();
+    let task_state = state.clone();
     let result = tokio::task::spawn_blocking(move || {
-        if let Err(err) = state.db.checkpoint() {
+        if let Err(err) = task_state.db.checkpoint() {
             tracing::warn!(%err, "WAL checkpoint před zálohou selhal");
         }
-        state.backups.create_backup(reason)
+        task_state.backups.create_backup(reason)
     })
     .await;
     match result {
-        Ok(Ok(backup)) => tracing::info!(backup = %backup.name, "automatická záloha hotová"),
-        Ok(Err(err)) => tracing::error!(%err, "automatická záloha selhala"),
-        Err(err) => tracing::error!(%err, "backup task selhal"),
+        Ok(Ok(backup)) => {
+            tracing::info!(backup = %backup.name, "automatická záloha hotová");
+            gameserver_reborn::backup_remote::spawn_after_backup_created(
+                &state,
+                "system",
+                &backup.name,
+            );
+        }
+        Ok(Err(err)) => {
+            tracing::error!(%err, "automatická záloha selhala");
+            gameserver_reborn::backup_remote::report_backup_failure(
+                &state,
+                "system",
+                "automatická záloha",
+                &err.to_string(),
+            );
+        }
+        Err(err) => {
+            tracing::error!(%err, "backup task selhal");
+            gameserver_reborn::backup_remote::report_backup_failure(
+                &state,
+                "system",
+                "automatická záloha",
+                &err.to_string(),
+            );
+        }
     }
 }

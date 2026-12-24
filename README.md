@@ -263,7 +263,8 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
 - Konfigurace v dashboardu používá snake_case klíče TOML
   konfigurace (originál měl camelCase JSON). `GET
   /dashboard/api/config/get` nikdy nevrací tajemství (`admin_key`,
-  `jwt_secret`, `tsto_api_key`, `smtp_pass` jsou prázdné) a update
+  `jwt_secret`, `tsto_api_key`, `smtp_pass`,
+  `backup_remote_password` jsou prázdné) a update
   prázdnou hodnotu tajemství chápe jako „ponechat“. Mění se jen
   známé klíče v config souboru; běžící proces se nepřenačítá,
   změny platí po restartu (tlačítko restartu spouští stejnou
@@ -495,6 +496,26 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   proti zip bombám), předem vytvoří zálohu `pre-restore`,
   ostatní požadavky po dobu obnovy čekají (maintenance zámek),
   po výměně dat se databáze znovu otevře a sessions se zruší.
+  **Zálohy mimo server (volitelné, výchozí vypnuto):** při
+  `backup_remote_type = "webdav"` se po vytvoření lokální
+  zálohy (ruční, automatická i pre-update; interní
+  `pre-restore` ne) kopie `.zip` + `.json` asynchronně a
+  best-effort nahraje na WebDAV (`backup_remote_url`,
+  `backup_remote_user`, `backup_remote_password` – maskované
+  tajemství, lze i přes `GSR_BACKUP_REMOTE_PASSWORD`,
+  `backup_remote_directory` se případně vytvoří přes MKCOL).
+  Funguje s Nextcloud/ownCloud, Synology, Hetzner Storage
+  Box apod.; doporučeno HTTPS (Basic auth). Selhání uploadu
+  lokální zálohu nemaže ani server neshodí – zapíše se do
+  logu a audit logu (`backup_remote_upload` /
+  `backup_remote_upload_failed`, lokální selhání
+  `backup_failed`). SFTP se záměrně nepodporuje: vyžadovalo
+  by novou těžkou závislost (SSH klient) a správu ověřování
+  host klíčů, WebDAV přes stávající reqwest pokrývá běžné
+  případy bezpečněji. Při nastaveném `backup_alert_email`
+  a zapnutém SMTP (`use_smtp`) server při selhání zálohy
+  (lokální i uploadu) pošle upozornění e-mailem; výchozí
+  prázdné = neposílat.
 - **Cache souborů / DLC (modul 25):** JSON konfigurace
   (GameplayConfig, ClientConfig, directions) se čtou přes
   cache s LRU (max 1000 položek) a invalidací podle mtime/
@@ -519,6 +540,7 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   routy, ne konkrétní URL) a `connected_users`. Navíc
   `server_uptime_seconds`, `backup_last_success_timestamp_seconds`,
   `file_cache_entries`, `file_cache_hits_total`,
+  `backup_remote_uploads_total`,
   `file_cache_misses_total`, `emails_sent_total`,
   `dlc_requests_total`. Default `nodejs_*`/`process_*`
   metriky prom-clientu se neportují. Endpoint je standardně

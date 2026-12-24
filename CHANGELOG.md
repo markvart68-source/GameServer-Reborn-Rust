@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Zálohy mimo server (volitelné, výchozí vypnuto):
+  `backup_remote_type = "webdav"` nahraje po vytvoření lokální
+  zálohy (ruční, automatická i pre-update) kopii `.zip` +
+  `.json` asynchronně a best-effort na WebDAV
+  (`backup_remote_url`/`_user`/`_password`/`_directory`,
+  heslo maskované v config API a zadatelné přes
+  `GSR_BACKUP_REMOTE_PASSWORD`, chybějící vzdálený adresář se
+  zkusí vytvořit přes MKCOL). Selhání uploadu lokální zálohu
+  ani běh serveru neovlivní – log, audit
+  (`backup_remote_upload`/`_failed`, lokální selhání
+  `backup_failed`) a metrika `backup_remote_uploads_total`.
+  SFTP záměrně nepodporováno (nová těžká závislost + správa
+  host klíčů; WebDAV přes stávající reqwest stačí). Při
+  nastaveném `backup_alert_email` a zapnutém SMTP server při
+  selhání zálohy (lokální i uploadu) pošle upozornění
+  e-mailem; výchozí prázdné = neposílat.
+
 - Pohodlí dashboardu: čeština/angličtina v admin dashboardu
   (přepínač v menu, cookie `dash_lang`, výchozí čeština;
   přeložené menu, nadpisy, tlačítka, hlavní popisky a úvodní

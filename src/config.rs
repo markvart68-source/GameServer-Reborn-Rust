@@ -71,6 +71,41 @@ impl UpdateChannel {
     }
 }
 
+/// Vzdálené úložiště záloh (viz `backup_remote`): po vytvoření
+/// lokální zálohy se její kopie best-effort nahraje mimo server.
+/// SFTP se záměrně nepodporuje – vyžadovalo by novou těžkou
+/// závislost a správu ověřování host klíčů; WebDAV (Nextcloud,
+/// ownCloud, Synology, Hetzner Storage Box aj.) pokrývá běžné
+/// případy přes stávající reqwest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackupRemoteType {
+    /// Nenahrávat (výchozí, chování jako dosud).
+    Off,
+    /// Upload přes WebDAV (HTTP PUT + Basic auth).
+    Webdav,
+}
+
+impl std::str::FromStr for BackupRemoteType {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "off" => Ok(Self::Off),
+            "webdav" => Ok(Self::Webdav),
+            other => Err(format!("neznámý backup_remote_type {other:?}")),
+        }
+    }
+}
+
+impl BackupRemoteType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Webdav => "webdav",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -173,6 +208,33 @@ pub struct Config {
     /// z land dat, žádné e-maily ani MayhemId). Výchozí true;
     /// false sekci i API žebříčku skryje (bez dat).
     pub leaderboard_enabled: bool,
+    /// Vzdálené úložiště záloh: "off" (výchozí) nebo "webdav".
+    /// Po vytvoření lokální zálohy (ruční, automatická,
+    /// pre-update) se kopie `.zip` + `.json` asynchronně a
+    /// best-effort nahraje mimo server; selhání uploadu lokální
+    /// zálohu ani běh serveru neovlivní, jen se zaloguje,
+    /// zapíše do auditu a případně pošle e-mail (viz níže).
+    pub backup_remote_type: BackupRemoteType,
+    /// Základní WebDAV URL (např.
+    /// `https://cloud.example.com/remote.php/dav/files/user`).
+    /// Bez přihlašovacích údajů v URL a bez query/fragmentu;
+    /// doporučeno HTTPS (Basic auth jinak jde v otevřené podobě).
+    pub backup_remote_url: String,
+    /// Uživatel pro WebDAV Basic auth (prázdné = bez auth).
+    pub backup_remote_user: String,
+    /// Heslo/app password pro WebDAV. V config API dashboardu
+    /// se maskuje jako ostatní tajemství; lze zadat přes
+    /// prostředí `GSR_BACKUP_REMOTE_PASSWORD`, aby nemuselo
+    /// být v `config.toml`.
+    pub backup_remote_password: String,
+    /// Vzdálený adresář pod `backup_remote_url` (např.
+    /// `"gameserver-backups"`; chybějící se zkusí vytvořit
+    /// přes MKCOL). Prázdné = přímo do základní URL.
+    pub backup_remote_directory: String,
+    /// E-mail pro upozornění na selhání zálohy (lokální i
+    /// uploadu). Prázdné (výchozí) = neposílat; posílá se jen
+    /// když je zároveň zapnuté SMTP (`use_smtp`).
+    pub backup_alert_email: String,
 }
 
 impl Default for Config {
@@ -226,6 +288,12 @@ impl Default for Config {
             welcome_donuts: 0,
             daily_reward_donuts: 0,
             leaderboard_enabled: true,
+            backup_remote_type: BackupRemoteType::Off,
+            backup_remote_url: String::new(),
+            backup_remote_user: String::new(),
+            backup_remote_password: String::new(),
+            backup_remote_directory: String::new(),
+            backup_alert_email: String::new(),
         }
     }
 }
@@ -417,6 +485,24 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_LEADERBOARD_ENABLED") {
             self.leaderboard_enabled = parse_env("GSR_LEADERBOARD_ENABLED", &v)?;
         }
+        if let Ok(v) = std::env::var("GSR_BACKUP_REMOTE_TYPE") {
+            self.backup_remote_type = parse_env("GSR_BACKUP_REMOTE_TYPE", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_BACKUP_REMOTE_URL") {
+            self.backup_remote_url = v;
+        }
+        if let Ok(v) = std::env::var("GSR_BACKUP_REMOTE_USER") {
+            self.backup_remote_user = v;
+        }
+        if let Ok(v) = std::env::var("GSR_BACKUP_REMOTE_PASSWORD") {
+            self.backup_remote_password = v;
+        }
+        if let Ok(v) = std::env::var("GSR_BACKUP_REMOTE_DIRECTORY") {
+            self.backup_remote_directory = v;
+        }
+        if let Ok(v) = std::env::var("GSR_BACKUP_ALERT_EMAIL") {
+            self.backup_alert_email = v;
+        }
         Ok(())
     }
 }
@@ -454,6 +540,10 @@ mod tests {
         assert_eq!(c.welcome_donuts, 0);
         assert_eq!(c.daily_reward_donuts, 0);
         assert!(c.leaderboard_enabled);
+        assert_eq!(c.backup_remote_type, BackupRemoteType::Off);
+        assert!(c.backup_remote_url.is_empty());
+        assert!(c.backup_remote_password.is_empty());
+        assert!(c.backup_alert_email.is_empty());
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 
@@ -484,5 +574,20 @@ mod tests {
         let second = Config::load_or_create(&path).unwrap();
         assert_eq!(first.admin_key, second.admin_key);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn backup_remote_config_parses_from_toml() {
+        let config: Config = toml::from_str(
+            "backup_remote_type = \"webdav\"\n\
+             backup_remote_url = \"https://cloud.example.com/dav\"\n\
+             backup_alert_email = \"admin@example.com\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.backup_remote_type, BackupRemoteType::Webdav);
+        assert_eq!(config.backup_remote_url, "https://cloud.example.com/dav");
+        assert_eq!(config.backup_alert_email, "admin@example.com");
+        assert!("off".parse::<BackupRemoteType>().is_ok());
+        assert!("sftp".parse::<BackupRemoteType>().is_err());
     }
 }

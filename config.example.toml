@@ -49,6 +49,32 @@ backup_directory = "backups"
 # Automatická záloha každých 6 h (0 = vypnuto), drží se posledních 10.
 backup_interval_ms = 21600000
 max_backups = 10
+# Zálohy mimo server: po vytvoření lokální zálohy (ruční,
+# automatická i pre-update) se kopie .zip + .json asynchronně
+# a best-effort nahraje na WebDAV (Nextcloud/ownCloud, Synology,
+# Hetzner Storage Box apod.). Selhání uploadu lokální zálohu ani
+# běh serveru neovlivní – jen log, audit a případný e-mail níže.
+#   "off"    = nenahrávat (výchozí)
+#   "webdav" = upload přes WebDAV (PUT + Basic auth)
+# SFTP se záměrně nepodporuje (nová těžká závislost + správa
+# host klíčů); WebDAV pokrývá běžné případy.
+backup_remote_type = "off"
+# Základní WebDAV URL bez přihlašovacích údajů a bez query,
+# např. "https://cloud.example.com/remote.php/dav/files/user".
+# Důrazně doporučeno HTTPS – přes HTTP jde Basic auth otevřeně.
+backup_remote_url = ""
+backup_remote_user = ""
+# Heslo/app password; v dashboardu se maskuje jako tajemství.
+# Lze zadat i přes prostředí GSR_BACKUP_REMOTE_PASSWORD, aby
+# nemuselo být v tomto souboru (ostatní klíče mají GSR_* také).
+backup_remote_password = ""
+# Vzdálený adresář pod backup_remote_url (chybějící se zkusí
+# vytvořit přes MKCOL); prázdné = přímo do základní URL.
+backup_remote_directory = ""
+# Upozornění e-mailem při selhání zálohy (lokální i uploadu).
+# Prázdné = neposílat (výchozí); posílá se jen při zapnutém
+# SMTP (use_smtp výše).
+backup_alert_email = ""
 # /metrics jen pro admina (hlavička x-admin-key); false = veřejné jako originál.
 metrics_require_admin = true
 # Autoupdater: kontrola nové verze na GitHubu proběhne jen jednou

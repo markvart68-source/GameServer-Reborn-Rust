@@ -1586,7 +1586,13 @@ async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Respon
 
 // --- Config ---
 
-const SECRET_CONFIG_FIELDS: [&str; 4] = ["admin_key", "jwt_secret", "tsto_api_key", "smtp_pass"];
+const SECRET_CONFIG_FIELDS: [&str; 5] = [
+    "admin_key",
+    "jwt_secret",
+    "tsto_api_key",
+    "smtp_pass",
+    "backup_remote_password",
+];
 
 async fn config_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !is_admin(&state, &headers) {
@@ -2107,6 +2113,9 @@ async fn backups_create(
                     "backup_create",
                     &format!("name={} reason={reason}", backup.name),
                 );
+                // Best-effort upload mimo server na pozadí;
+                // odpověď ani lokální zálohu neovlivní.
+                crate::backup_remote::spawn_after_backup_created(&state, &actor, &backup.name);
                 axum::Json(json!({
                     "success": true,
                     "message": "Backup created successfully",
@@ -2116,6 +2125,12 @@ async fn backups_create(
             }
             Err(err) => {
                 tracing::error!(%err, "vytvoření zálohy selhalo");
+                crate::backup_remote::report_backup_failure(
+                    &state,
+                    &actor,
+                    "ruční záloha z dashboardu",
+                    &err.to_string(),
+                );
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     axum::Json(json!({"error": "Failed to create backup"})),

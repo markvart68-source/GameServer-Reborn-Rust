@@ -16,6 +16,7 @@
 pub mod admin_auth;
 pub mod app;
 pub mod backup;
+pub mod backup_remote;
 pub mod config;
 pub mod currency_store;
 pub mod db;
