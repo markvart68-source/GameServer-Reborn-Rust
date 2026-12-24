@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.9 — 2026-12-24
 
 - Složka `data/` je teď v repozitáři i v balíčcích stejně jako
   `dlc/` (s `data/README.txt` česky i anglicky), takže je hned po
