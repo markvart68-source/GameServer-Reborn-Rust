@@ -345,6 +345,11 @@ pub struct Texts {
     pub ud_signup_intro: &'static str,
     pub ud_create_account: &'static str,
     pub ud_have_account: &'static str,
+    pub ud_avatar: &'static str,
+    pub ud_avatar_intro: &'static str,
+    pub ud_avatar_upload: &'static str,
+    pub ud_avatar_delete: &'static str,
+    pub ud_avatar_delete_confirm: &'static str,
 }
 
 pub static CS: Texts = Texts {
@@ -566,6 +571,11 @@ pub static CS: Texts = Texts {
     ud_signup_intro: "Zadej e-mail a vytvoříme ti účet. Přihlašovat se pak budeš ověřovacím kódem poslaným na tento e-mail.",
     ud_create_account: "Vytvořit účet",
     ud_have_account: "Už máš účet?",
+    ud_avatar: "Avatar",
+    ud_avatar_intro: "Vlastní obrázek hráče (PNG, JPEG nebo WebP, max. 1 MB). Ukazuje se tady, v žebříčku, přátelům a ve hře. Bez vlastního obrázku se použije výchozí s počátečním písmenem jména.",
+    ud_avatar_upload: "Nahrát avatar",
+    ud_avatar_delete: "Smazat avatar",
+    ud_avatar_delete_confirm: "Opravdu smazat vlastní avatar?",
 };
 
 pub static EN: Texts = Texts {
@@ -787,4 +797,9 @@ pub static EN: Texts = Texts {
     ud_signup_intro: "Enter your email and we will create your account. You will then log in with a verification code sent to this email.",
     ud_create_account: "Create account",
     ud_have_account: "Already have an account?",
+    ud_avatar: "Avatar",
+    ud_avatar_intro: "Your own player picture (PNG, JPEG or WebP, max. 1 MB). It shows here, in the leaderboard, to friends and in the game. Without your own picture a default one with your initial is used.",
+    ud_avatar_upload: "Upload avatar",
+    ud_avatar_delete: "Delete avatar",
+    ud_avatar_delete_confirm: "Really delete your custom avatar?",
 };

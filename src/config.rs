@@ -232,6 +232,16 @@ pub struct Config {
     /// z land dat, žádné e-maily ani MayhemId). Výchozí true;
     /// false sekci i API žebříčku skryje (bez dat).
     pub leaderboard_enabled: bool,
+    /// Avatary hráčů: true (výchozí) = hráč si v user
+    /// dashboardu nahraje vlastní obrázek (`data/<mayhemId>/
+    /// avatar.<ext>`), server ho servíruje na
+    /// `GET /avatar/<mayhemId>` a hernímu klientovi přepíše
+    /// adresu avatar služby (directions `avatars.url`,
+    /// ClientConfig `OriginAvatarsUrl`) na tento server místo
+    /// EA Origin. false = upload i endpoint vypnuté (404)
+    /// a adresy zůstanou původní Origin URL jako dosud.
+    /// Změna platí po restartu.
+    pub avatars_enabled: bool,
     /// Vzdálené úložiště záloh: "off" (výchozí) nebo "webdav".
     /// Po vytvoření lokální zálohy (ruční, automatická,
     /// pre-update) se kopie `.zip` + `.json` asynchronně a
@@ -332,6 +342,7 @@ impl Default for Config {
             welcome_donuts: 0,
             daily_reward_donuts: 0,
             leaderboard_enabled: true,
+            avatars_enabled: true,
             backup_remote_type: BackupRemoteType::Off,
             backup_remote_url: String::new(),
             backup_remote_user: String::new(),
@@ -544,6 +555,9 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_LEADERBOARD_ENABLED") {
             self.leaderboard_enabled = parse_env("GSR_LEADERBOARD_ENABLED", &v)?;
         }
+        if let Ok(v) = std::env::var("GSR_AVATARS_ENABLED") {
+            self.avatars_enabled = parse_env("GSR_AVATARS_ENABLED", &v)?;
+        }
         if let Ok(v) = std::env::var("GSR_BACKUP_REMOTE_TYPE") {
             self.backup_remote_type = parse_env("GSR_BACKUP_REMOTE_TYPE", &v)?;
         }
@@ -613,6 +627,7 @@ mod tests {
         assert_eq!(c.welcome_donuts, 0);
         assert_eq!(c.daily_reward_donuts, 0);
         assert!(c.leaderboard_enabled);
+        assert!(c.avatars_enabled);
         assert_eq!(c.backup_remote_type, BackupRemoteType::Off);
         assert!(c.backup_remote_url.is_empty());
         assert!(c.backup_remote_password.is_empty());

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Avatary hráčů** i pro hru: hráč si v user dashboardu
+  (sekce Účet) nahraje vlastní obrázek (PNG/JPEG/WebP podle
+  magic bytes, max. 1 MB) do `data/<mayhemId>/avatar.<ext>`
+  (zálohy ho vezmou automaticky), může ho smazat a vidí
+  náhled. Server avatar servíruje na `GET /avatar/<mayhemId>`
+  (bez vlastního obrázku výchozí SVG s iniciálou, takže hra
+  ani dashboard neukážou rozbitý obrázek) a ukazuje ho
+  v hlavičce user dashboardu, žebříčku, přátelích a admin
+  správě hráčů (Hráči i Uživatelé). Hernímu klientovi se
+  adresa avatar služby přepisuje na tento server
+  (`<server>/avatar`) v directions (`avatars.url`)
+  i ClientConfig (`OriginAvatarsUrl`) místo EA Origin, kde
+  naši hráči neexistují; neznámý tvar cesty pod `/avatar/`
+  se zaloguje a ID hráče se z ní zkusí vytáhnout, takže při
+  reálném testu s klientem uvidíme v konzoli přesný formát.
+  Vypnout jde přes `avatars_enabled = false` (pak endpoint
+  vrací 404 a adresy zůstanou původní Origin URL).
+
 ## v0.1.0-alpha.6 — 2026-12-24
 
 - **Předělaný user dashboard** (`/userdash` včetně přihlášení

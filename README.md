@@ -131,8 +131,9 @@ Server standardně naslouchá na portu 4242:
   (výchozí automaticky podle systému) – přepínače jsou
   v postranním menu
 - User dashboard na `/userdash` (registrace a přihlášení e-mailem
-  s ověřovacím kódem, změna jména/e-mailu, import/export města,
-  žebříček, správa přátel, smazání účtu) v kartách ve stylu
+  s ověřovacím kódem, změna jména/e-mailu, vlastní avatar,
+  import/export města, žebříček, správa přátel, smazání účtu)
+  v kartách ve stylu
   admin dashboardu, česky/anglicky a světlý/tmavý režim přes
   stejné přepínače (cookies `dash_lang` / `dash_theme`), a API
   pod `/userdash/api/...` (sdílené dashboard API je jako
@@ -548,6 +549,39 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   Vypnout jde přes `leaderboard_enabled = false` (sekce se
   skryje a API vrací `enabled: false` bez dat); výchozí je
   zapnuto a změna platí po restartu.
+
+### Avatary hráčů
+
+- Hráč si v user dashboardu (sekce **Účet**) nahraje vlastní
+  avatar – obrázek PNG, JPEG nebo WebP do 1 MB (formát se
+  ověřuje podle magic bytes, ne přípony), může ho smazat
+  a vidí náhled. Ukládá se do `data/<mayhemId>/avatar.<ext>`,
+  takže ho zálohy dat vezmou automaticky.
+- Server avatar servíruje na `GET /avatar/<mayhemId>`
+  (veřejný obrázek, cache 5 minut). Hráč bez vlastního
+  obrázku dostane výchozí SVG s počátečním písmenem jména,
+  takže hra ani dashboard nikdy neukážou rozbitý obrázek.
+  Avatar se ukazuje v hlavičce user dashboardu, v žebříčku
+  (tam přes `/avatar/u/<jméno>`, aby žebříček dál neposílal
+  MayhemId), u přátel a v admin správě hráčů (Hráči
+  i Uživatelé).
+- **Ve hře:** klient si avatary tahá z adresy avatar služby,
+  kterou mu server posílá v directions (`avatars.url`)
+  a ClientConfig (`OriginAvatarsUrl`) – původně EA Origin
+  (`m.avatar.dm.origin.com`), kde naši hráči neexistují.
+  Při zapnutých avatarech se obě adresy přepíšou na tento
+  server (`http://<ip>:<port>/avatar`). Přesný formát cesty,
+  jakou klient avatar vyžádá, zatím není ověřený reálným
+  klientem; neznámý tvar cesty pod `/avatar/` se proto
+  zaloguje (info, včetně query – vidět i v živé konzoli)
+  a ID hráče se z ní zkusí vytáhnout (nejdelší číselná
+  řada ověřená proti databázi), jinak se vrátí výchozí
+  obrázek. Po prvním reálném testu s klientem tak půjde
+  formát podle logu doladit.
+- Vypnout jde přes `avatars_enabled = false` v `config.toml`
+  (nebo `GSR_AVATARS_ENABLED`): upload i endpoint pak
+  nefungují (404) a adresy pro klienta zůstanou původní
+  EA Origin URL. Výchozí je zapnuto, změna platí po restartu.
 
 ## Provoz (Fáze 5)
 

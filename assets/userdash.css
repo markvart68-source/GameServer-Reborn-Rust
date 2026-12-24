@@ -190,6 +190,35 @@ a:hover {
   text-transform: uppercase;
 }
 
+/* Nahraný avatar v hlavičce (místo iniciály). */
+.ud-avatar-img {
+  object-fit: cover;
+  display: block;
+}
+
+.ud-avatar-img[hidden] {
+  display: none;
+}
+
+/* Náhled avataru v sekci Účet. */
+.ud-avatar-preview {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+
+/* Malý avatar v tabulkách (žebříček, přátelé). */
+.ud-avatar-small {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+}
+
 .ud-hero-text {
   flex: 1;
   min-width: 12rem;

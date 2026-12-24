@@ -100,14 +100,25 @@ pub async fn client_config(State(state): State<AppState>) -> Response {
                 return internal_error();
             }
         };
+        // OriginAvatarsUrl: při zapnutých avatarech přepiš
+        // EA Origin adresu na tento server (/avatar), jinak
+        // nech původní hodnotu ze souboru.
+        let avatar_url = super::avatar::avatar_base_url(&state);
         let message = data::ClientConfigResponse {
             items: parsed
                 .items
                 .into_iter()
-                .map(|item| data::client_config_response::ClientConfigItem {
-                    client_config_id: item.client_config_id,
-                    name: item.name,
-                    value: item.value,
+                .map(|item| {
+                    let value = if item.name.as_deref() == Some("OriginAvatarsUrl") {
+                        avatar_url.clone().or(item.value)
+                    } else {
+                        item.value
+                    };
+                    data::client_config_response::ClientConfigItem {
+                        client_config_id: item.client_config_id,
+                        name: item.name,
+                        value,
+                    }
                 })
                 .collect(),
         };

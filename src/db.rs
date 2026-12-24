@@ -275,6 +275,19 @@ impl Database {
         )
     }
 
+    /// Uživatel podle přesného uživatelského jména (avatary
+    /// v žebříčku, kde se MayhemId záměrně neposílá).
+    pub fn user_by_username(&self, username: &str) -> Result<Option<UserRecord>, DbError> {
+        self.query_user(
+            "SELECT MayhemId, UserId, UserName, UserEmail, UserCred,
+                    UserAccessToken, UserAccessCode, UserRefreshToken,
+                    SessionId, SessionKey, WholeLandToken,
+                    LandSavePath, CurrencySavePath, AdvertisingId, LastPlayedTime
+             FROM UserData WHERE UserName = ?1 LIMIT 1",
+            params![username],
+        )
+    }
+
     pub fn user_by_user_id(&self, user_id: &str) -> Result<Option<UserRecord>, DbError> {
         self.query_user(
             "SELECT MayhemId, UserId, UserName, UserEmail, UserCred,

@@ -17,6 +17,7 @@
 
 pub mod admin_auth;
 pub mod app;
+pub mod avatar;
 pub mod backup;
 pub mod backup_remote;
 pub mod config;

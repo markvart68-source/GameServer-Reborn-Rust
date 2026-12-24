@@ -145,6 +145,14 @@ daily_reward_donuts = 0
 # dat, žádné e-maily ani MayhemId; bez landu/úrovně se hráč
 # zobrazí s úrovní 1). false = sekce i API bez dat.
 leaderboard_enabled = true
+# Avatary hráčů: hráč si v user dashboardu nahraje vlastní
+# obrázek (PNG/JPEG/WebP, max. 1 MB) do data/<mayhemId>/
+# avatar.<ext>, server ho servíruje na GET /avatar/<mayhemId>
+# a hernímu klientovi přepíše adresu avatar služby
+# (directions avatars.url, ClientConfig OriginAvatarsUrl)
+# na tento server místo EA Origin. false = upload i endpoint
+# vypnuté a adresy zůstanou původní Origin URL.
+avatars_enabled = true
 # Discord Rich Presence (volitelné, výchozí vypnuto): server přes
 # lokální Discord IPC nastaví aktivitu v Discord klientovi běžícím
 # na stejném počítači (details = text níže, state = počet online

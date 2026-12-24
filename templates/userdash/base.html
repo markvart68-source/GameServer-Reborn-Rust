@@ -28,7 +28,8 @@ const T = {
   noFriends: "{{ ui.t.ud_no_friends }}",
   noPending: "{{ ui.t.ud_no_pending }}",
   importConfirm: "{{ ui.t.ud_import_confirm }}",
-  deleteConfirm: "{{ ui.t.ud_delete_confirm }}"
+  deleteConfirm: "{{ ui.t.ud_delete_confirm }}",
+  avatarDeleteConfirm: "{{ ui.t.ud_avatar_delete_confirm }}"
 };
 async function api(path, opts) {
   const res = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));

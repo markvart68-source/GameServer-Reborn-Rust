@@ -1823,6 +1823,11 @@ fn friend_json(state: &AppState, user: &UserRecord) -> Value {
         "username": user.user_name,
         "lastActive": user.last_played_time,
         "isOnline": online,
+        "avatarUrl": if state.config.avatars_enabled {
+            user.mayhem_id.as_ref().map(|id| format!("/avatar/{id}"))
+        } else {
+            None
+        },
     })
 }
 
@@ -1893,6 +1898,11 @@ async fn friends_search(
                         "mayhemId": found.mayhem_id,
                         "userId": found.user_id,
                         "username": found.user_name,
+                        "avatarUrl": if state.config.avatars_enabled {
+                            found.mayhem_id.as_ref().map(|id| format!("/avatar/{id}"))
+                        } else {
+                            None
+                        },
                     },
                     "relationshipStatus": status,
                 }))

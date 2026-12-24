@@ -2096,3 +2096,288 @@ async fn live_console_page_and_sse_stream() {
     assert!(received.contains("\"level\":\"info\""), "{received}");
     assert!(received.contains("\"level\":\"warn\""), "{received}");
 }
+
+fn multipart_avatar(bytes: &[u8]) -> (String, Vec<u8>) {
+    let boundary = "----gsr-avatar-test-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"avatar.png\"\r\nContent-Type: image/png\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+#[tokio::test]
+async fn player_avatars_upload_serve_and_game_urls() {
+    let fx = fixture();
+    let cookie = user_cookie(&fx.app, "homer@example.test").await;
+    let auth = [("cookie", cookie.as_str())];
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake-png-body";
+
+    // Bez vlastního avataru endpoint vrací výchozí SVG s iniciálou.
+    let response = call(&fx.app, "GET", "/avatar/111", &[], Body::empty()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response
+            .headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/svg+xml")
+    );
+    assert!(response.text().contains(">H<"), "{}", response.text());
+
+    // Neobrázek (i s příponou .png) neprojde – rozhodují magic bytes.
+    let (content_type, body) = multipart_avatar(b"not an image");
+    let response = call(
+        &fx.app,
+        "POST",
+        "/userdash/api/uploadAvatar",
+        &[("cookie", cookie.as_str()), ("content-type", &content_type)],
+        body,
+    )
+    .await;
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+
+    // Bez přihlášení upload nejde.
+    let (content_type, body) = multipart_avatar(PNG);
+    let response = call(
+        &fx.app,
+        "POST",
+        "/userdash/api/uploadAvatar",
+        &[("content-type", &content_type)],
+        body,
+    )
+    .await;
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+
+    // Platný PNG se uloží do data/<mayhemId>/avatar.png a servíruje.
+    let (content_type, body) = multipart_avatar(PNG);
+    let response = call(
+        &fx.app,
+        "POST",
+        "/userdash/api/uploadAvatar",
+        &[("cookie", cookie.as_str()), ("content-type", &content_type)],
+        body,
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert!(fx.dir.join("data/111/avatar.png").is_file());
+
+    for uri in ["/avatar/111", "/avatar/111.png", "/avatar/u/Homer"] {
+        let response = call(&fx.app, "GET", uri, &[], Body::empty()).await;
+        assert_eq!(response.status, StatusCode::OK, "{uri}");
+        assert_eq!(
+            response
+                .headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/png"),
+            "{uri}"
+        );
+        assert_eq!(response.body, PNG, "{uri}");
+    }
+
+    // Catch-all ve formátu herního klienta: ID se vytáhne z cesty.
+    fx.state
+        .db
+        .insert_user(&user(
+            "3042000000000001",
+            1004,
+            "Ned",
+            "ned@example.test",
+            "token-d",
+        ))
+        .unwrap();
+    crate::avatar::store_avatar(&fx.dir.join("data"), "3042000000000001", PNG).unwrap();
+    let response = call(
+        &fx.app,
+        "GET",
+        "/avatar/persona/3042000000000001/128x128.png?size=64",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body, PNG);
+    // Neznámé ID v catch-allu dostane výchozí obrázek, ne 404.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/avatar/persona/9999999999999999/128.png",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(response.text().contains("<svg"), "{}", response.text());
+
+    // getAccountInfo hlásí avatar, žebříček posílá avatarUrl přes jméno.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/userdash/api/getAccountInfo",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    let info = response.json();
+    assert_eq!(info["avatarsEnabled"], true);
+    assert_eq!(info["hasAvatar"], true);
+    assert_eq!(info["avatarUrl"], "/avatar/111");
+
+    let response = call(
+        &fx.app,
+        "GET",
+        "/userdash/api/leaderboard",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    let board = response.json();
+    let homer = board["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["username"] == "Homer")
+        .unwrap();
+    assert_eq!(homer["avatarUrl"], "/avatar/u/Homer");
+
+    // Directions: avatars.url míří na tento server, ostatní
+    // serverData jako dosud na kořen serveru.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/director/api/android/getDirectionByPackage?packageId=com.ea.game.simpsons4_row",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let directions = response.json();
+    let server_data = directions["serverData"].as_array().unwrap();
+    let avatars = server_data
+        .iter()
+        .find(|item| item["key"] == "avatars.url")
+        .unwrap();
+    assert_eq!(avatars["value"], "http://127.0.0.1:4242/avatar");
+    let mayhem = server_data
+        .iter()
+        .find(|item| item["key"] == "mayhem.url")
+        .unwrap();
+    assert_eq!(mayhem["value"], "http://127.0.0.1:4242");
+
+    // ClientConfig: OriginAvatarsUrl přepsaná na tento server.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/mh/games/bg_gameserver_plugin/protoClientConfig/",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    use prost::Message;
+    let client =
+        crate::proto::data::ClientConfigResponse::decode(response.body.as_slice()).unwrap();
+    let origin_avatars = client
+        .items
+        .iter()
+        .find(|item| item.name.as_deref() == Some("OriginAvatarsUrl"))
+        .unwrap();
+    assert_eq!(
+        origin_avatars.value.as_deref(),
+        Some("http://127.0.0.1:4242/avatar")
+    );
+
+    // Smazání avataru: soubor pryč, endpoint zase výchozí SVG.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/userdash/api/deleteAvatar",
+        &auth,
+        json!({}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert!(!fx.dir.join("data/111/avatar.png").exists());
+    let response = call(&fx.app, "GET", "/avatar/111", &[], Body::empty()).await;
+    assert!(response.text().contains(">H<"), "{}", response.text());
+}
+
+#[tokio::test]
+async fn avatars_disabled_keeps_origin_urls_and_404() {
+    let dir = std::env::temp_dir().join(format!("gsr-avatar-off-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let config = Config {
+        ip: "127.0.0.1".to_owned(),
+        data_directory: dir.join("data"),
+        configs_directory: manifest.join("configs"),
+        directions_directory: manifest.join("directions"),
+        avatars_enabled: false,
+        ..Config::default()
+    };
+    let state = AppState::new(
+        config,
+        Database::open_in_memory().unwrap(),
+        Arc::new(SessionManager::default()),
+    );
+    let app = service(state);
+
+    let response = call(&app, "GET", "/avatar/111", &[], Body::empty()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+
+    let response = call(
+        &app,
+        "GET",
+        "/director/api/android/getDirectionByPackage?packageId=com.ea.game.simpsons4_row",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let directions = response.json();
+    let avatars = directions["serverData"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["key"] == "avatars.url")
+        .unwrap();
+    assert_eq!(avatars["value"], "https://m.avatar.dm.origin.com");
+
+    let response = call(
+        &app,
+        "GET",
+        "/mh/games/bg_gameserver_plugin/protoClientConfig/",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    use prost::Message;
+    let client =
+        crate::proto::data::ClientConfigResponse::decode(response.body.as_slice()).unwrap();
+    let origin_avatars = client
+        .items
+        .iter()
+        .find(|item| item.name.as_deref() == Some("OriginAvatarsUrl"))
+        .unwrap();
+    assert_eq!(
+        origin_avatars.value.as_deref(),
+        Some("https://m.avatar.dm.origin.com")
+    );
+    std::fs::remove_dir_all(dir).ok();
+}

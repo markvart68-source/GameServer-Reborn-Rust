@@ -272,12 +272,109 @@ async fn send_code(State(state): State<AppState>, body: Bytes) -> Response {
 
 async fn get_account_info(State(state): State<AppState>, headers: HeaderMap) -> Response {
     blocking(move || match user_from_cookie(&state, &headers) {
-        Some(user) => axum::Json(json!({
-            "username": user.user_name,
-            "email": user.user_email,
-        }))
-        .into_response(),
+        Some(user) => {
+            let mayhem_id = user.mayhem_id.clone().unwrap_or_default();
+            axum::Json(json!({
+                "username": user.user_name,
+                "email": user.user_email,
+                "mayhemId": user.mayhem_id,
+                "avatarsEnabled": state.config.avatars_enabled,
+                "hasAvatar": state.config.avatars_enabled
+                    && crate::avatar::has_avatar(&state.config.data_directory, &mayhem_id),
+                "avatarUrl": if state.config.avatars_enabled {
+                    Some(format!("/avatar/{mayhem_id}"))
+                } else {
+                    None
+                },
+            }))
+            .into_response()
+        }
         None => (StatusCode::BAD_REQUEST, "No user found with that token").into_response(),
+    })
+    .await
+}
+
+/// POST /userdash/api/uploadAvatar (multipart pole `avatar`) –
+/// nahraje vlastní avatar hráče. Jen PNG/JPEG/WebP podle
+/// magic bytes, max. 1 MiB; ukládá se do
+/// `data/<mayhemId>/avatar.<ext>` (zálohy ho vezmou samy).
+async fn upload_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Response {
+    if !state.config.avatars_enabled {
+        return (StatusCode::FORBIDDEN, "Avatars are disabled").into_response();
+    }
+    let mut avatar_bytes: Option<Bytes> = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(err) => {
+                tracing::warn!(%err, "multipart upload avataru selhal");
+                return (StatusCode::BAD_REQUEST, "Upload failed").into_response();
+            }
+        };
+        let name = field.name().unwrap_or_default().to_owned();
+        match field.bytes().await {
+            Ok(bytes) => {
+                if name == "avatar" {
+                    if bytes.len() > crate::avatar::MAX_AVATAR_BYTES {
+                        return (StatusCode::PAYLOAD_TOO_LARGE, "Avatar file is too large")
+                            .into_response();
+                    }
+                    avatar_bytes = Some(bytes);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(%err, "čtení multipart pole avataru selhalo");
+                return (StatusCode::BAD_REQUEST, "Upload failed").into_response();
+            }
+        }
+    }
+    let Some(bytes) = avatar_bytes else {
+        return (StatusCode::BAD_REQUEST, "No avatar uploaded").into_response();
+    };
+    blocking(move || {
+        let Some(user) = user_from_cookie(&state, &headers) else {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        };
+        let mayhem_id = user.mayhem_id.clone().unwrap_or_default();
+        match crate::avatar::store_avatar(&state.config.data_directory, &mayhem_id, &bytes) {
+            Ok(_kind) => (StatusCode::OK, "Avatar uploaded").into_response(),
+            Err(crate::avatar::AvatarError::TooLarge) => {
+                (StatusCode::PAYLOAD_TOO_LARGE, "Avatar file is too large").into_response()
+            }
+            Err(
+                crate::avatar::AvatarError::UnsupportedFormat | crate::avatar::AvatarError::Empty,
+            ) => (
+                StatusCode::BAD_REQUEST,
+                "Unsupported avatar format (PNG, JPEG or WebP only)",
+            )
+                .into_response(),
+            Err(err) => {
+                tracing::error!(%err, "uložení avataru selhalo");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+/// POST /userdash/api/deleteAvatar – smaže vlastní avatar,
+/// hráč pak zase dostává výchozí obrázek s iniciálou.
+async fn delete_avatar(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.config.avatars_enabled {
+        return (StatusCode::FORBIDDEN, "Avatars are disabled").into_response();
+    }
+    blocking(move || {
+        let Some(user) = user_from_cookie(&state, &headers) else {
+            return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
+        };
+        let mayhem_id = user.mayhem_id.clone().unwrap_or_default();
+        crate::avatar::delete_avatar(&state.config.data_directory, &mayhem_id);
+        (StatusCode::OK, "Avatar deleted").into_response()
     })
     .await
 }
@@ -516,16 +613,41 @@ async fn leaderboard(State(state): State<AppState>, headers: HeaderMap) -> Respo
                 .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
         });
         entries.truncate(LEADERBOARD_LIMIT);
+        let avatars_enabled = state.config.avatars_enabled;
         let players: Vec<Value> = entries
             .into_iter()
             .enumerate()
             .map(|(index, (username, level))| {
-                json!({"rank": index + 1, "username": username, "level": level})
+                // Avatar přes jméno, ne MayhemId – žebříček
+                // MayhemId záměrně neposílá (viz výše).
+                let avatar_url = avatars_enabled
+                    .then(|| format!("/avatar/u/{}", percent_encode_path(&username)));
+                json!({
+                    "rank": index + 1,
+                    "username": username,
+                    "level": level,
+                    "avatarUrl": avatar_url,
+                })
             })
             .collect();
         axum::Json(json!({"enabled": true, "players": players})).into_response()
     })
     .await
+}
+
+/// Percent-encoding jednoho segmentu cesty (jméno hráče
+/// v URL avataru žebříčku).
+fn percent_encode_path(segment: &str) -> String {
+    let mut out = String::new();
+    for byte in segment.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 pub fn router() -> Router<AppState> {
@@ -541,7 +663,16 @@ pub fn router() -> Router<AppState> {
         .route("/deleteAccount", post(delete_account))
         .route("/uploadTown", post(upload_town))
         .route("/exportTown", get(export_town))
+        .route("/deleteAvatar", post(delete_avatar))
         .layer(axum::extract::DefaultBodyLimit::max(52_428_800));
+    // Upload avataru má vlastní, mnohem menší limit těla
+    // (1 MiB obrázek + multipart režie).
+    let avatar_api = Router::new()
+        .route("/uploadAvatar", post(upload_avatar))
+        .layer(axum::extract::DefaultBodyLimit::max(
+            crate::avatar::MAX_AVATAR_BYTES + 65_536,
+        ));
+    let account_api = account_api.merge(avatar_api);
     Router::new()
         .route("/", get(index))
         .route("/login", get(login_page))

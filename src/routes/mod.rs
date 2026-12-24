@@ -12,6 +12,7 @@
 //! jako v originálu; vydávání tokenů řeší connect (Fáze 3).
 
 pub mod admin;
+pub mod avatar;
 pub mod common;
 pub mod connect;
 pub mod currency;
@@ -95,6 +96,9 @@ pub fn router(config: &crate::config::Config) -> Router<AppState> {
         .nest("/userdash", userdash::router())
         // Fáze 5: DLC soubory (local_dlc_folder, výchozí /dlc)
         .merge(dlc::router(config))
+        // Avatary hráčů (GET /avatar/<mayhemId> + catch-all
+        // pro herního klienta, viz routes::avatar)
+        .merge(avatar::router())
 }
 
 /// GET /mh/games/lobby/time – herní čas (event) jako XML.

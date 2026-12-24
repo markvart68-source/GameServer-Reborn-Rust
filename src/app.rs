@@ -244,6 +244,9 @@ async fn server_status(State(state): State<AppState>, request: Request, next: Ne
         // Status stránka musí umět nahlásit i vypnutý server.
         && path != "/status"
         && path != "/status.json"
+        // Avatary jsou veřejné obrázky; dashboardy je mají
+        // ukazovat i při vypnutém herním serveru.
+        && !path.starts_with("/avatar")
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,

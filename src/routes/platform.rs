@@ -88,6 +88,17 @@ async fn direction(state: AppState, platform: String) -> Response {
             if let Some(server_data) = object.get_mut("serverData").and_then(Value::as_array_mut) {
                 for item in server_data {
                     if let Some(item) = item.as_object_mut() {
+                        // Avatary: klient si je tahá z avatars.url
+                        // (původně EA Origin, kde naši hráči
+                        // neexistují). Při zapnutých avatarech
+                        // míří na tento server (/avatar), při
+                        // vypnutých zůstane původní Origin adresa.
+                        if item.get("key").and_then(Value::as_str) == Some("avatars.url") {
+                            if let Some(avatar_url) = super::avatar::avatar_base_url(&state) {
+                                item.insert("value".to_owned(), Value::String(avatar_url));
+                            }
+                            continue;
+                        }
                         item.insert("value".to_owned(), Value::String(server_url.clone()));
                     }
                 }

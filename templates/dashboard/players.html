@@ -17,7 +17,7 @@ async function loadPlayers(){
   document.getElementById('stats').textContent =
     'Active: ' + r.data.data.statistics.totalActive;
   body.innerHTML = players.length ? players.map(p => `<tr>
-    <td>${esc(p.username)}</td><td>${esc(p.userId)}</td><td>${esc(p.mayhemId)}</td>
+    <td><img class="dash-avatar-small" src="/avatar/${esc(p.mayhemId)}" alt="" loading="lazy" onerror="this.remove()">${esc(p.username)}</td><td>${esc(p.userId)}</td><td>${esc(p.mayhemId)}</td>
     <td>${esc(p.secondsActive)}</td><td>${esc(p.visitingFriendId ?? '')}</td></tr>`).join('')
     : '<tr><td colspan="5">No players currently online</td></tr>';
 }

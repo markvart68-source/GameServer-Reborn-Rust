@@ -926,3 +926,13 @@ select {
   color: var(--text);
   border: 1px solid var(--border-strong);
 }
+
+/* Malý avatar hráče v tabulkách (Hráči, Uživatelé). */
+.dash-avatar-small {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+}

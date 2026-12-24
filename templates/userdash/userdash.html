@@ -2,6 +2,7 @@
 {% block title %}{{ ui.t.ud_account }}{% endblock %}
 {% block content %}
 <section class="ud-hero">
+  <img class="ud-avatar ud-avatar-img" id="avatar-img" alt="" hidden>
   <div class="ud-avatar" id="avatar" aria-hidden="true">?</div>
   <div class="ud-hero-text">
     <p class="ud-kicker">{{ ui.t.ud_title }}</p>
@@ -28,6 +29,16 @@
       <div class="ud-row">
         <input id="new-email" type="email" placeholder="{{ ui.t.ud_new_email_ph }}">
         <button class="btn" onclick="changeEmail()">{{ ui.t.ud_change_email }}</button>
+      </div>
+    </div>
+    <div class="ud-field" id="avatar-section" hidden>
+      <label>{{ ui.t.ud_avatar }}</label>
+      <p class="ud-muted">{{ ui.t.ud_avatar_intro }}</p>
+      <div class="ud-row">
+        <img class="ud-avatar-preview" id="avatar-preview" alt="">
+        <label class="btn btn-secondary" for="avatar-file">{{ ui.t.ud_avatar_upload }}</label>
+        <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp" onchange="uploadAvatar(this)" hidden>
+        <button class="btn btn-secondary" id="avatar-delete" onclick="deleteAvatar()" hidden>{{ ui.t.ud_avatar_delete }}</button>
       </div>
     </div>
   </section>
@@ -93,6 +104,9 @@
 {% block scripts %}
 <script>
 function msg(t){ document.getElementById('msg').textContent = t; }
+function avatarImg(url, cls){
+  return url ? `<img class="${cls || 'ud-avatar-small'}" src="${esc(url)}" alt="" loading="lazy">` : '';
+}
 async function loadAccount(){
   const r = await api('/userdash/api/getAccountInfo');
   if (!r.ok) { msg(r.text); return; }
@@ -100,6 +114,35 @@ async function loadAccount(){
   document.getElementById('email').textContent = r.data.email;
   document.getElementById('avatar').textContent =
     (r.data.username || '?').trim().charAt(0) || '?';
+  const img = document.getElementById('avatar-img');
+  const section = document.getElementById('avatar-section');
+  if (r.data.avatarsEnabled && r.data.avatarUrl) {
+    // Cache-buster, ať se po nahrání hned ukáže nový obrázek.
+    const url = r.data.avatarUrl + '?v=' + Date.now();
+    img.src = url; img.hidden = false;
+    document.getElementById('avatar').hidden = true;
+    document.getElementById('avatar-preview').src = url;
+    document.getElementById('avatar-delete').hidden = !r.data.hasAvatar;
+    section.hidden = false;
+  } else {
+    img.hidden = true;
+    document.getElementById('avatar').hidden = false;
+    section.hidden = true;
+  }
+}
+async function uploadAvatar(input){
+  if (!input.files.length) return;
+  const form = new FormData(); form.append('avatar', input.files[0]);
+  const res = await fetch('/userdash/api/uploadAvatar', {method:'POST', body: form});
+  msg(await res.text());
+  input.value = '';
+  if (res.ok) loadAccount();
+}
+async function deleteAvatar(){
+  if (!confirm(T.avatarDeleteConfirm)) return;
+  const r = await api('/userdash/api/deleteAvatar', {method:'POST', body:'{}'});
+  msg(r.text);
+  if (r.ok) loadAccount();
 }
 async function changeUsername(){
   const username = document.getElementById('new-username').value;
@@ -135,19 +178,19 @@ function emptyRow(text, cols){
 async function loadFriends(){
   const list = await api('/userdash/api/friends/list');
   if (list.ok) document.getElementById('friends').innerHTML =
-    list.data.friends.length ? list.data.friends.map(f => `<tr><td>${esc(f.username)}</td>
+    list.data.friends.length ? list.data.friends.map(f => `<tr><td>${avatarImg(f.avatarUrl)}${esc(f.username)}</td>
       <td><span class="ud-status${f.isOnline ? ' online' : ''}">${f.isOnline ? T.online : T.offline}</span></td>
       <td class="ud-actions"><button class="btn btn-secondary btn-small" onclick="removeFriend('${esc(f.mayhemId)}')">${T.remove}</button></td></tr>`).join('')
     : emptyRow(T.noFriends, 3);
   const recv = await api('/userdash/api/friends/pending-received');
   if (recv.ok) document.getElementById('pending-received').innerHTML =
-    recv.data.pending.length ? recv.data.pending.map(p => `<tr><td>${esc(p.username)}</td>
+    recv.data.pending.length ? recv.data.pending.map(p => `<tr><td>${avatarImg(p.avatarUrl)}${esc(p.username)}</td>
       <td class="ud-actions"><button class="btn btn-small" onclick="acceptFriend('${esc(p.mayhemId)}')">${T.accept}</button>
       <button class="btn btn-secondary btn-small" onclick="rejectFriend('${esc(p.mayhemId)}')">${T.reject}</button></td></tr>`).join('')
     : emptyRow(T.noPending, 2);
   const sent = await api('/userdash/api/friends/pending-sent');
   if (sent.ok) document.getElementById('pending-sent').innerHTML =
-    sent.data.pending.length ? sent.data.pending.map(p => `<tr><td>${esc(p.username)}</td></tr>`).join('')
+    sent.data.pending.length ? sent.data.pending.map(p => `<tr><td>${avatarImg(p.avatarUrl)}${esc(p.username)}</td></tr>`).join('')
     : emptyRow(T.noPending, 1);
 }
 async function searchFriend(){
@@ -157,7 +200,7 @@ async function searchFriend(){
   el.hidden = false;
   if (!r.ok) { el.textContent = (r.data && r.data.error) || r.text; return; }
   if (!r.data.found) { el.textContent = r.data.message; return; }
-  el.innerHTML = '<strong>' + esc(r.data.user.username) + '</strong> <span class="ud-muted">(' + esc(r.data.relationshipStatus) + ')</span> ' +
+  el.innerHTML = avatarImg(r.data.user.avatarUrl) + '<strong>' + esc(r.data.user.username) + '</strong> <span class="ud-muted">(' + esc(r.data.relationshipStatus) + ')</span> ' +
     (r.data.relationshipStatus === 'none'
       ? `<button class="btn btn-small" onclick="sendRequest('${esc(r.data.user.mayhemId)}')">${T.sendRequest}</button>` : '');
 }
@@ -182,7 +225,7 @@ async function loadLeaderboard(){
   if (!r.ok || !r.data || !r.data.enabled) return;
   document.getElementById('leaderboard-section').hidden = false;
   document.getElementById('leaderboard').innerHTML =
-    r.data.players.map(p => `<tr><td>${esc(p.rank)}</td><td>${esc(p.username)}</td><td>${esc(p.level)}</td></tr>`).join('');
+    r.data.players.map(p => `<tr><td>${esc(p.rank)}</td><td>${avatarImg(p.avatarUrl)}${esc(p.username)}</td><td>${esc(p.level)}</td></tr>`).join('');
 }
 loadAccount(); loadFriends(); loadLeaderboard();
 </script>

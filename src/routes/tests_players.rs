@@ -347,17 +347,19 @@ async fn leaderboard_levels_privacy_and_toggle() {
     assert_eq!(value["enabled"], true);
     let players = value["players"].as_array().unwrap();
     assert_eq!(players.len(), 3);
+    // Avatar jde přes jméno (/avatar/u/...), MayhemId se
+    // v žebříčku dál neposílá.
     assert_eq!(
         players[0],
-        json!({"rank": 1, "username": "Homer", "level": 42})
+        json!({"rank": 1, "username": "Homer", "level": 42, "avatarUrl": "/avatar/u/Homer"})
     );
     assert_eq!(
         players[1],
-        json!({"rank": 2, "username": "Marge", "level": 7})
+        json!({"rank": 2, "username": "Marge", "level": 7, "avatarUrl": "/avatar/u/Marge"})
     );
     assert_eq!(
         players[2],
-        json!({"rank": 3, "username": "Bart", "level": 1})
+        json!({"rank": 3, "username": "Bart", "level": 1, "avatarUrl": "/avatar/u/Bart"})
     );
 
     // Vypnutý žebříček: enabled false, žádná data.

@@ -27,7 +27,7 @@ async function loadUsers(p){
   document.getElementById('page-label').textContent = T.page + ' ' + page;
   document.getElementById('whitelist-note').textContent = r.data.whitelistEnabled ? T.whitelistOn : T.whitelistOff;
   body.innerHTML = r.data.data.map(u => `<tr>
-    <td>${esc(u.UserName)}</td><td>${esc(u.UserEmail)}</td><td>${esc(u.MayhemId)}</td>
+    <td><img class="dash-avatar-small" src="/avatar/${esc(u.MayhemId)}" alt="" loading="lazy" onerror="this.remove()">${esc(u.UserName)}</td><td>${esc(u.UserEmail)}</td><td>${esc(u.MayhemId)}</td>
     <td>${esc(u.UserId)}</td><td>${esc(u.LastPlayedTime ?? '')}</td>
     <td>${u.Banned ? T.banned + ': ' + esc(u.BanReason ?? '') : ''}${u.Whitelisted ? ' whitelist' : ''}</td>
     <td>
