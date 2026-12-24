@@ -1,0 +1,15 @@
+.git
+.github
+target
+launcher/target
+data
+backups
+dlc/*
+!dlc/README.txt
+config.toml
+*.log
+*.db
+*.db-wal
+*.db-shm
+.env
+*.exe

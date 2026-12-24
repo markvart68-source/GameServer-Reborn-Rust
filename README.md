@@ -306,3 +306,28 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   pre-release, poznámky vezme ze sekce dané verze v `CHANGELOG.md`).
   Před vydáním nezapomeň zvýšit verzi v `Cargo.toml`
   a `launcher/Cargo.toml` a doplnit sekci do `CHANGELOG.md`.
+
+## Docker
+
+Nejjednodušší nasazení (třeba na VPS):
+
+```bash
+mkdir -p data dlc backups
+touch config.toml
+chmod -R a+rwX data dlc backups config.toml   # kontejner běží jako neprivilegovaný uživatel
+docker compose up -d --build
+```
+
+- Server pak běží na portu **4242**, dashboard na
+  `http://<adresa-serveru>:4242/dashboard`.
+- **Admin klíč** najdeš po prvním startu v `config.toml`
+  (položka `admin_key`) – soubor se mountuje z hostitele, takže
+  úpravy konfigurace přežijí rebuild a stačí `docker compose restart`.
+- **DLC soubory** nahraj do složky `dlc/` vedle `docker-compose.yml`.
+- **Data hráčů** jsou v `data/`, **zálohy** v `backups/` – obojí
+  na hostiteli, takže o ně při aktualizaci nepřijdeš.
+- Stav: `docker compose ps` (healthcheck na `/health`),
+  logy: `docker compose logs -f`.
+- **Aktualizace:** `git pull && docker compose up -d --build`.
+- Pro veřejný provoz dej před server HTTPS reverse proxy
+  (např. Caddy) a nastav SMTP/TSTO v `config.toml`.
