@@ -23,6 +23,24 @@ a známá omezení popisuje [CHANGELOG.md](CHANGELOG.md). Pozor: zatím bez
 end-to-end testu s herním klientem a odesílání ověřovacích kódů přes
 SMTP/TSTO není ověřené živě.
 
+## Ukázky
+
+Admin dashboard – přehled serveru, průvodce prvním spuštěním a aktualizace:
+
+![Admin dashboard](docs/screenshots/admin-dashboard.png)
+
+Živá konzole – logy serveru v reálném čase přímo v dashboardu:
+
+![Živá konzole](docs/screenshots/admin-console.png)
+
+Správa hráčů:
+
+![Hráči](docs/screenshots/admin-players.png)
+
+User dashboard pro hráče – účet, import/export města, žebříček a přátelé:
+
+![User dashboard](docs/screenshots/user-dashboard.png)
+
 ## Stav přepisu
 
 | Fáze | Obsah | Stav |
