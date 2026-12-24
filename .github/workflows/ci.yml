@@ -43,11 +43,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build image
-        run: docker build -t gameserver-reborn:ci .
+        run: docker build -t project-eden:ci .
 
       - name: Smoke test kontejneru
         run: |
-          docker run -d --name gsr -p 4242:4242 gameserver-reborn:ci
+          docker run -d --name gsr -p 4242:4242 project-eden:ci
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:4242/health; then break; fi
             if [ "$(docker inspect -f '{{.State.Running}}' gsr 2>/dev/null)" != "true" ]; then

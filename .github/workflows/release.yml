@@ -43,22 +43,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p package/configs package/directions package/dlc package/deploy
-          cp target/release/gameserver-reborn package/
-          chmod +x package/gameserver-reborn
+          cp target/release/project-eden package/
+          chmod +x package/project-eden
           cp start-ubuntu.sh setup-ubuntu.sh package/
           chmod +x package/start-ubuntu.sh package/setup-ubuntu.sh
-          cp deploy/gameserver-reborn.service package/deploy/
+          cp deploy/project-eden.service package/deploy/
           cp -r configs/. package/configs/
           cp -r directions/. package/directions/
           cp dlc/README.txt package/dlc/
           cp config.example.toml README.md CHANGELOG.md LICENSE package/
-          tar -czf "GameServer-Reborn-${TAG}-ubuntu-x64.tar.gz" -C package .
-          ls -lh "GameServer-Reborn-${TAG}-ubuntu-x64.tar.gz"
+          tar -czf "Project-Eden-${TAG}-ubuntu-x64.tar.gz" -C package .
+          ls -lh "Project-Eden-${TAG}-ubuntu-x64.tar.gz"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-package
-          path: GameServer-Reborn-*-ubuntu-x64.tar.gz
+          path: Project-Eden-*-ubuntu-x64.tar.gz
           if-no-files-found: error
 
   build-windows:
@@ -86,20 +86,20 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force package/configs, package/directions, package/dlc | Out-Null
-          Copy-Item launcher/target/release/GameServer-Reborn.exe package/
-          Copy-Item target/release/gameserver-reborn.exe package/
+          Copy-Item launcher/target/release/Project-Eden.exe package/
+          Copy-Item target/release/project-eden.exe package/
           Copy-Item start-windows.bat package/
           Copy-Item -Recurse configs/* package/configs/
           Copy-Item -Recurse directions/* package/directions/
           Copy-Item dlc/README.txt package/dlc/
           Copy-Item config.example.toml, README.md, CHANGELOG.md, LICENSE package/
-          Compress-Archive -Path package/* -DestinationPath "GameServer-Reborn-$env:TAG-windows-x64.zip"
-          Get-Item "GameServer-Reborn-$env:TAG-windows-x64.zip"
+          Compress-Archive -Path package/* -DestinationPath "Project-Eden-$env:TAG-windows-x64.zip"
+          Get-Item "Project-Eden-$env:TAG-windows-x64.zip"
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows-package
-          path: GameServer-Reborn-*-windows-x64.zip
+          path: Project-Eden-*-windows-x64.zip
           if-no-files-found: error
 
   release:
@@ -122,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum GameServer-Reborn-*.zip GameServer-Reborn-*.tar.gz > SHA256SUMS.txt
+          sha256sum Project-Eden-*.zip Project-Eden-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Poznámky k vydání z CHANGELOG
@@ -136,7 +136,7 @@ jobs:
             found { print }
           ' CHANGELOG.md > release-notes.md
           if [ ! -s release-notes.md ]; then
-            printf 'GameServer-Reborn %s\n\nBalíčky pro Windows a Ubuntu ke stažení níže. Podrobnosti v CHANGELOG.md.\n' "$TAG" > release-notes.md
+            printf 'Project Eden %s\n\nBalíčky pro Windows a Ubuntu ke stažení níže. Podrobnosti v CHANGELOG.md.\n' "$TAG" > release-notes.md
           fi
           cat release-notes.md
 
@@ -155,7 +155,7 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* \
-              --title "GameServer-Reborn $TAG" \
+              --title "Project Eden $TAG" \
               --notes-file release-notes.md \
               "${prerelease[@]}"
           fi
