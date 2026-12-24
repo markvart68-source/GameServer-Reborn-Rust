@@ -88,6 +88,11 @@ pub struct Config {
     pub starting_uid: i64,
     pub starting_mid: String,
     pub admin_key: String,
+    /// Nouzový reset admin účtu dashboardu: true při startu
+    /// smaže účet (e-mail/heslo/2FA) a dashboard znovu nabídne
+    /// setup. Po resetu volbu zase vypnout, jinak se účet
+    /// smaže při každém startu.
+    pub admin_reset: bool,
     /// Podpisový klíč id_token JWT (HS256) z connect/token.
     /// Výchozí hodnota je veřejný klíč z originálu, který herní
     /// klient očekává; lze přepsat v config.toml / GSR_JWT_SECRET.
@@ -146,6 +151,7 @@ impl Default for Config {
             starting_uid: 1_000_000_000_000,
             starting_mid: "3042000000000000".to_owned(),
             admin_key: String::new(),
+            admin_reset: false,
             // Veřejný kompatibilní klíč z connect.controller.js originálu.
             jwt_secret: "2Tok8RykmQD41uWDv5mI7JTZ7NIhcZAIPtiBm4Z5".to_owned(),
             geo_country: "NO".to_owned(),
@@ -283,6 +289,9 @@ impl Config {
         }
         if let Ok(v) = std::env::var("GSR_ADMIN_KEY") {
             self.admin_key = v;
+        }
+        if let Ok(v) = std::env::var("GSR_ADMIN_RESET") {
+            self.admin_reset = parse_env("GSR_ADMIN_RESET", &v)?;
         }
         if let Ok(v) = std::env::var("GSR_JWT_SECRET") {
             self.jwt_secret = v;

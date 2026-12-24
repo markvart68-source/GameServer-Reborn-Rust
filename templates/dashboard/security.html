@@ -1,0 +1,126 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Zabezpečení{% endblock %}
+{% block content %}
+<h1>Zabezpečení</h1>
+<p>Admin účet: <strong id="email-div">Loading…</strong></p>
+<p>Dvoufázové ověření (2FA): <strong id="totp-div">Loading…</strong>
+   · zbývající záložní kódy: <strong id="recovery-div">–</strong></p>
+
+<h2>Změna hesla</h2>
+<div class="dash-row">
+  <input type="password" id="current-password" placeholder="Současné heslo" autocomplete="current-password">
+  <input type="password" id="new-password" placeholder="Nové heslo (aspoň 10 znaků)" autocomplete="new-password">
+  <button onclick="changePassword()">Změnit heslo</button>
+  <span class="dash-msg" id="password-msg"></span>
+</div>
+
+<h2>Dvoufázové ověření (TOTP)</h2>
+<div id="totp-enable-box">
+  <div class="dash-row">
+    <button onclick="enableTotp()">Zapnout 2FA</button>
+    <span class="dash-msg" id="totp-msg"></span>
+  </div>
+  <div id="totp-setup" hidden>
+    <p>Naskenujte QR kód autentizační aplikací (Google Authenticator apod.),
+       nebo zadejte secret ručně:</p>
+    <div id="qr-box"></div>
+    <p>Secret: <code id="secret-div"></code></p>
+    <p><small id="uri-div"></small></p>
+    <div class="dash-row">
+      <input type="text" id="confirm-code" placeholder="6místný kód z aplikace" autocomplete="one-time-code" inputmode="numeric">
+      <button onclick="confirmTotp()">Potvrdit a zapnout</button>
+    </div>
+  </div>
+</div>
+<div id="totp-disable-box" hidden>
+  <div class="dash-row">
+    <input type="password" id="disable-password" placeholder="Heslo" autocomplete="current-password">
+    <input type="text" id="disable-code" placeholder="Kód z aplikace / záložní kód" autocomplete="one-time-code">
+    <button onclick="disableTotp()">Vypnout 2FA</button>
+    <span class="dash-msg" id="disable-msg"></span>
+  </div>
+  <h2>Záložní kódy</h2>
+  <div class="dash-row">
+    <input type="password" id="recovery-password" placeholder="Heslo" autocomplete="current-password">
+    <input type="text" id="recovery-code" placeholder="Kód z aplikace" autocomplete="one-time-code">
+    <button onclick="regenerateRecovery()">Vygenerovat nové záložní kódy</button>
+    <span class="dash-msg" id="recovery-msg"></span>
+  </div>
+</div>
+<div id="recovery-codes-box" hidden>
+  <p><strong>Záložní kódy si uložte na bezpečné místo – zobrazí se jen jednou.
+     Každý kód lze použít jen jednou.</strong></p>
+  <pre class="dash-pre" id="recovery-codes"></pre>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let totpEnabled = false;
+async function loadStatus(){
+  const r = await api('/dashboard/api/security/status');
+  if (!r.ok) { document.getElementById('email-div').textContent = r.text; return; }
+  totpEnabled = r.data.totp_enabled;
+  document.getElementById('email-div').textContent = r.data.email;
+  document.getElementById('totp-div').textContent = totpEnabled ? 'zapnuté' : 'vypnuté';
+  document.getElementById('recovery-div').textContent = r.data.recovery_codes_remaining;
+  document.getElementById('totp-enable-box').hidden = totpEnabled;
+  document.getElementById('totp-disable-box').hidden = !totpEnabled;
+}
+async function changePassword(){
+  const r = await api('/dashboard/api/security/password', {method:'POST', body: JSON.stringify({
+    current_password: document.getElementById('current-password').value,
+    new_password: document.getElementById('new-password').value
+  })});
+  document.getElementById('password-msg').textContent =
+    r.ok ? 'Heslo změněno.' : ((r.data && r.data.error) || r.text);
+}
+async function enableTotp(){
+  const r = await api('/dashboard/api/security/totp/enable', {method:'POST', body:'{}'});
+  if (!r.ok) {
+    document.getElementById('totp-msg').textContent = (r.data && r.data.error) || r.text;
+    return;
+  }
+  document.getElementById('totp-setup').hidden = false;
+  document.getElementById('qr-box').innerHTML = r.data.qr_svg;
+  document.getElementById('secret-div').textContent = r.data.secret;
+  document.getElementById('uri-div').textContent = r.data.otpauth_uri;
+}
+function showRecoveryCodes(codes){
+  document.getElementById('recovery-codes-box').hidden = false;
+  document.getElementById('recovery-codes').textContent = codes.join('\n');
+}
+async function confirmTotp(){
+  const r = await api('/dashboard/api/security/totp/confirm', {method:'POST', body: JSON.stringify({
+    code: document.getElementById('confirm-code').value
+  })});
+  if (!r.ok) {
+    document.getElementById('totp-msg').textContent = (r.data && r.data.error) || r.text;
+    return;
+  }
+  showRecoveryCodes(r.data.recovery_codes);
+  loadStatus();
+}
+async function disableTotp(){
+  const r = await api('/dashboard/api/security/totp/disable', {method:'POST', body: JSON.stringify({
+    current_password: document.getElementById('disable-password').value,
+    code: document.getElementById('disable-code').value
+  })});
+  document.getElementById('disable-msg').textContent =
+    r.ok ? '2FA vypnuto.' : ((r.data && r.data.error) || r.text);
+  if (r.ok) loadStatus();
+}
+async function regenerateRecovery(){
+  const r = await api('/dashboard/api/security/recovery/regenerate', {method:'POST', body: JSON.stringify({
+    current_password: document.getElementById('recovery-password').value,
+    code: document.getElementById('recovery-code').value
+  })});
+  if (!r.ok) {
+    document.getElementById('recovery-msg').textContent = (r.data && r.data.error) || r.text;
+    return;
+  }
+  showRecoveryCodes(r.data.recovery_codes);
+  loadStatus();
+}
+loadStatus();
+</script>
+{% endblock %}

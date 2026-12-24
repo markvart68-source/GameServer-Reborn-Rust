@@ -6,12 +6,20 @@
 //! `/dashboard/{event,users,players,savefiles,backups,config,logs}`,
 //! `POST /dashboard/login|logout`, assety pod `/dashboard/assets/`.
 //!
-//! Zabezpečení oproti originálu: cookie po přihlášení neobsahuje
-//! samotný `admin_key`, ale náhodný server-side session token
-//! (HttpOnly, SameSite=Strict, platnost 48 h). Klíč se porovnává
-//! v konstantním čase. Pro API klienty zůstává kompatibilita:
-//! hlavička `x-admin-key` nebo původní cookie `adminKey` se
-//! správným klíčem se také přijímá.
+//! Přihlášení je e-mailem a heslem (argon2 hash v tabulce
+//! `AdminAccount`), volitelně s druhým faktorem TOTP (6místný kód
+//! z autentizační aplikace, případně jednorázový záložní kód).
+//! Při prvním spuštění bez admin účtu dashboard nabídne setup;
+//! setup endpoint funguje, jen dokud žádný účet neexistuje.
+//! Cookie po přihlášení obsahuje náhodný server-side session
+//! token (HttpOnly, SameSite=Strict, platnost 48 h).
+//! Neúspěšná přihlášení omezuje rate limiter (zámek IP i e-mailu).
+//!
+//! `admin_key` z konfigurace zůstává jen pro API klienty přes
+//! hlavičku `x-admin-key` (skripty, metriky); přihlášení klíčem
+//! v prohlížeči ani původní cookie `adminKey` už nefunguje.
+//! Nouzový reset účtu: `admin_reset = true` v config.toml
+//! (viz README).
 
 use std::time::{Duration, Instant};
 
@@ -23,11 +31,17 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use rand::RngExt;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
+use super::common::{blocking, now_secs};
+use crate::admin_auth;
 use crate::app::AppState;
+use crate::db::AdminAccount;
 
 pub const ADMIN_SESSION_COOKIE: &str = "adminSession";
+const ADMIN_PENDING_COOKIE: &str = "adminPending2fa";
 const ADMIN_SESSION_TTL: Duration = Duration::from_secs(48 * 3600);
+const PENDING_2FA_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// Porovnání v konstantním čase (délka se prozradí, obsah ne).
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -62,7 +76,7 @@ fn admin_key_matches(state: &AppState, candidate: &str) -> bool {
 }
 
 /// Je požadavek od přihlášeného admina? Session cookie z loginu,
-/// případně kompatibilně `x-admin-key` hlavička / `adminKey` cookie.
+/// případně hlavička `x-admin-key` pro API klienty (skripty).
 pub fn is_admin(state: &AppState, headers: &HeaderMap) -> bool {
     if let Some(session) = cookie_value(headers, ADMIN_SESSION_COOKIE) {
         let mut sessions = state
@@ -76,11 +90,6 @@ pub fn is_admin(state: &AppState, headers: &HeaderMap) -> bool {
     }
     if let Some(key) = headers.get("x-admin-key").and_then(|v| v.to_str().ok())
         && admin_key_matches(state, key)
-    {
-        return true;
-    }
-    if let Some(key) = cookie_value(headers, "adminKey")
-        && admin_key_matches(state, &key)
     {
         return true;
     }
@@ -105,6 +114,10 @@ fn render<T: Template>(template: T) -> Response {
 #[derive(Template)]
 #[template(path = "dashboard/login.html")]
 struct LoginPage;
+
+#[derive(Template)]
+#[template(path = "dashboard/setup.html")]
+struct SetupPage;
 
 #[derive(Template)]
 #[template(path = "dashboard/general.html")]
@@ -138,12 +151,23 @@ struct ConfigPage;
 #[template(path = "dashboard/logs.html")]
 struct LogsPage;
 
-/// Stránka jen pro admina; bez přihlášení login (jako originál).
+#[derive(Template)]
+#[template(path = "dashboard/security.html")]
+struct SecurityPage;
+
+/// Stránka jen pro admina; bez admin účtu setup (první spuštění),
+/// bez přihlášení login.
 fn admin_page<T: Template>(state: &AppState, headers: &HeaderMap, page: T) -> Response {
     if is_admin(state, headers) {
-        render(page)
-    } else {
-        render(LoginPage)
+        return render(page);
+    }
+    match state.db.admin_account() {
+        Ok(None) => render(SetupPage),
+        Ok(Some(_)) => render(LoginPage),
+        Err(err) => {
+            tracing::error!(%err, "čtení admin účtu selhalo");
+            render(LoginPage)
+        }
     }
 }
 
@@ -163,37 +187,346 @@ page_handler!(savefiles, SavefilesPage);
 page_handler!(backups, BackupsPage);
 page_handler!(config_page, ConfigPage);
 page_handler!(logs, LogsPage);
+page_handler!(security_page, SecurityPage);
 
-#[derive(Deserialize)]
-struct LoginBody {
-    key: Option<String>,
+// --- Přihlášení, setup a 2FA ---
+
+fn json_response(status: StatusCode, body: Value) -> Response {
+    (status, axum::Json(body)).into_response()
 }
 
-async fn login(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
-    let parsed: Option<LoginBody> = serde_json::from_slice(&body).ok();
-    let key = parsed.and_then(|b| b.key).unwrap_or_default();
-    if !admin_key_matches(&state, &key) {
-        return (StatusCode::UNAUTHORIZED, "Invalid Key").into_response();
-    }
-    let token_bytes: [u8; 32] = rand::rng().random();
-    let token: String = token_bytes.iter().map(|b| format!("{b:02x}")).collect();
+fn error_response(status: StatusCode, message: &str) -> Response {
+    json_response(status, json!({ "error": message }))
+}
+
+fn random_token() -> String {
+    let bytes: [u8; 32] = rand::rng().random();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn session_cookie(token: &str) -> String {
+    format!(
+        "{ADMIN_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
+        ADMIN_SESSION_TTL.as_secs()
+    )
+}
+
+fn create_session(state: &AppState) -> String {
+    let token = random_token();
     state
         .admin_sessions
         .lock()
         .expect("admin sessions mutex je otrávený")
         .insert(token.clone(), Instant::now());
+    token
+}
+
+/// Klíče rate limiteru: IP (z `x-forwarded-for`, jinak "direct")
+/// a e-mail – zámek platí pro oba zvlášť.
+fn rate_limit_keys(headers: &HeaderMap, email: &str) -> (String, String) {
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("direct");
     (
-        StatusCode::OK,
-        [(
-            header::SET_COOKIE,
-            format!(
-                "{ADMIN_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
-                ADMIN_SESSION_TTL.as_secs()
-            ),
-        )],
-        "Valid Key",
+        format!("ip:{ip}"),
+        format!("email:{}", email.trim().to_lowercase()),
     )
-        .into_response()
+}
+
+/// Pokud je přihlášení zamčené, vrátí 429 odpověď.
+fn check_rate_limit(state: &AppState, keys: &(String, String)) -> Option<Response> {
+    let locked = state
+        .login_rate_limiter
+        .lock()
+        .expect("login rate limiter mutex je otrávený")
+        .locked_for(&[&keys.0, &keys.1]);
+    locked.map(|remaining| {
+        error_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            &format!(
+                "Příliš mnoho neúspěšných pokusů, zkuste to znovu za {} s.",
+                remaining.as_secs().max(1)
+            ),
+        )
+    })
+}
+
+fn record_login_failure(state: &AppState, keys: &(String, String), email: &str, reason: &str) {
+    let newly_locked = state
+        .login_rate_limiter
+        .lock()
+        .expect("login rate limiter mutex je otrávený")
+        .record_failure(&[&keys.0, &keys.1]);
+    // Nikdy nelogovat hesla ani kódy, jen e-mail a důvod.
+    tracing::warn!(email, reason, "neúspěšné přihlášení do admin dashboardu");
+    if newly_locked {
+        tracing::warn!(email, "přihlášení do admin dashboardu dočasně zamčeno");
+    }
+}
+
+fn record_login_success(state: &AppState, keys: &(String, String)) {
+    state
+        .login_rate_limiter
+        .lock()
+        .expect("login rate limiter mutex je otrávený")
+        .record_success(&[&keys.0, &keys.1]);
+}
+
+#[derive(Deserialize, Default)]
+struct CredentialsBody {
+    email: Option<String>,
+    password: Option<String>,
+    password_confirm: Option<String>,
+    code: Option<String>,
+    current_password: Option<String>,
+    new_password: Option<String>,
+}
+
+fn parse_body(body: &axum::body::Bytes) -> CredentialsBody {
+    serde_json::from_slice(body).unwrap_or_default()
+}
+
+/// POST /dashboard/setup – vytvoření admin účtu při prvním
+/// spuštění. Funguje jen dokud žádný účet neexistuje.
+async fn setup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let parsed = parse_body(&body);
+    let email = parsed.email.unwrap_or_default().trim().to_lowercase();
+    let password = parsed.password.unwrap_or_default();
+    let confirm = parsed.password_confirm.unwrap_or_default();
+    let keys = rate_limit_keys(&headers, &email);
+    if let Some(response) = check_rate_limit(&state, &keys) {
+        return response;
+    }
+    if !admin_auth::valid_email(&email) {
+        return error_response(StatusCode::BAD_REQUEST, "Zadejte platný e-mail.");
+    }
+    if password.chars().count() < admin_auth::MIN_PASSWORD_LEN {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "Heslo musí mít aspoň {} znaků.",
+                admin_auth::MIN_PASSWORD_LEN
+            ),
+        );
+    }
+    if password != confirm {
+        return error_response(StatusCode::BAD_REQUEST, "Hesla se neshodují.");
+    }
+    blocking(move || {
+        let hash = match admin_auth::hash_password(&password) {
+            Ok(hash) => hash,
+            Err(err) => {
+                tracing::error!(%err, "hashování admin hesla selhalo");
+                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
+            }
+        };
+        match state.db.create_admin_account(&email, &hash, now_secs()) {
+            Ok(true) => {
+                tracing::info!(email, "vytvořen admin účet dashboardu (setup)");
+                record_login_success(&state, &keys);
+                let token = create_session(&state);
+                (
+                    StatusCode::OK,
+                    [(header::SET_COOKIE, session_cookie(&token))],
+                    axum::Json(json!({ "ok": true })),
+                )
+                    .into_response()
+            }
+            Ok(false) => {
+                record_login_failure(&state, &keys, &email, "setup po vytvoření účtu");
+                error_response(
+                    StatusCode::CONFLICT,
+                    "Admin účet už existuje, setup nelze opakovat.",
+                )
+            }
+            Err(err) => {
+                tracing::error!(%err, "vytvoření admin účtu selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/login – první krok: e-mail + heslo.
+/// Bez 2FA rovnou session, s 2FA čekající token pro druhý krok.
+async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let parsed = parse_body(&body);
+    let email = parsed.email.unwrap_or_default().trim().to_lowercase();
+    let password = parsed.password.unwrap_or_default();
+    let keys = rate_limit_keys(&headers, &email);
+    if let Some(response) = check_rate_limit(&state, &keys) {
+        return response;
+    }
+    blocking(move || {
+        let account = match state.db.admin_account() {
+            Ok(account) => account,
+            Err(err) => {
+                tracing::error!(%err, "čtení admin účtu selhalo");
+                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
+            }
+        };
+        let Some(account) = account else {
+            return error_response(
+                StatusCode::CONFLICT,
+                "Admin účet zatím neexistuje, dokončete nejdřív setup.",
+            );
+        };
+        // Stejná odpověď pro špatný e-mail i heslo.
+        if account.email != email || !admin_auth::verify_password(&password, &account.password_hash)
+        {
+            record_login_failure(&state, &keys, &email, "špatný e-mail nebo heslo");
+            return error_response(StatusCode::UNAUTHORIZED, "Neplatný e-mail nebo heslo.");
+        }
+        if account.totp_enabled {
+            let pending = random_token();
+            let mut pending_map = state
+                .admin_pending_2fa
+                .lock()
+                .expect("admin pending 2fa mutex je otrávený");
+            pending_map.retain(|_, (_, created)| created.elapsed() < PENDING_2FA_TTL);
+            pending_map.insert(pending.clone(), (email, Instant::now()));
+            return (
+                StatusCode::OK,
+                [(
+                    header::SET_COOKIE,
+                    format!(
+                        "{ADMIN_PENDING_COOKIE}={pending}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
+                        PENDING_2FA_TTL.as_secs()
+                    ),
+                )],
+                axum::Json(json!({ "ok": true, "totp_required": true })),
+            )
+                .into_response();
+        }
+        record_login_success(&state, &keys);
+        let token = create_session(&state);
+        (
+            StatusCode::OK,
+            [(header::SET_COOKIE, session_cookie(&token))],
+            axum::Json(json!({ "ok": true, "totp_required": false })),
+        )
+            .into_response()
+    })
+    .await
+}
+
+/// Ověří druhý faktor: TOTP kód, nebo jednorázový záložní kód
+/// (ten se při použití spotřebuje).
+fn verify_second_factor(state: &AppState, account: &AdminAccount, code: &str) -> bool {
+    if let Some(secret) = &account.totp_secret
+        && admin_auth::verify_totp(secret, &account.email, code)
+    {
+        return true;
+    }
+    let hash = admin_auth::recovery_code_hash(code);
+    match state.db.consume_admin_recovery_code(&hash) {
+        Ok(consumed) => {
+            if consumed {
+                tracing::info!(
+                    email = %account.email,
+                    "přihlášení záložním kódem, kód spotřebován"
+                );
+            }
+            consumed
+        }
+        Err(err) => {
+            tracing::error!(%err, "spotřeba záložního kódu selhala");
+            false
+        }
+    }
+}
+
+/// POST /dashboard/login/totp – druhý krok: TOTP/záložní kód
+/// s čekajícím tokenem z prvního kroku v cookie.
+async fn login_totp(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let parsed = parse_body(&body);
+    let code = parsed.code.unwrap_or_default();
+    let pending = cookie_value(&headers, ADMIN_PENDING_COOKIE);
+    blocking(move || {
+        let Some(pending) = pending else {
+            return error_response(
+                StatusCode::UNAUTHORIZED,
+                "Přihlášení vypršelo, přihlaste se znovu.",
+            );
+        };
+        let email = {
+            let mut pending_map = state
+                .admin_pending_2fa
+                .lock()
+                .expect("admin pending 2fa mutex je otrávený");
+            pending_map.retain(|_, (_, created)| created.elapsed() < PENDING_2FA_TTL);
+            pending_map.get(&pending).map(|(email, _)| email.clone())
+        };
+        let Some(email) = email else {
+            return error_response(
+                StatusCode::UNAUTHORIZED,
+                "Přihlášení vypršelo, přihlaste se znovu.",
+            );
+        };
+        let keys = rate_limit_keys(&headers, &email);
+        if let Some(response) = check_rate_limit(&state, &keys) {
+            return response;
+        }
+        let account = match state.db.admin_account() {
+            Ok(Some(account)) if account.email == email && account.totp_enabled => account,
+            Ok(_) => {
+                return error_response(
+                    StatusCode::UNAUTHORIZED,
+                    "Přihlášení vypršelo, přihlaste se znovu.",
+                );
+            }
+            Err(err) => {
+                tracing::error!(%err, "čtení admin účtu selhalo");
+                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
+            }
+        };
+        if !verify_second_factor(&state, &account, &code) {
+            record_login_failure(&state, &keys, &email, "špatný 2FA kód");
+            return error_response(StatusCode::UNAUTHORIZED, "Neplatný kód.");
+        }
+        state
+            .admin_pending_2fa
+            .lock()
+            .expect("admin pending 2fa mutex je otrávený")
+            .remove(&pending);
+        record_login_success(&state, &keys);
+        let token = create_session(&state);
+        let mut response_headers = HeaderMap::new();
+        response_headers.append(
+            header::SET_COOKIE,
+            session_cookie(&token).parse().expect("cookie hlavička"),
+        );
+        response_headers.append(
+            header::SET_COOKIE,
+            format!("{ADMIN_PENDING_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+                .parse()
+                .expect("cookie hlavička"),
+        );
+        (
+            StatusCode::OK,
+            response_headers,
+            axum::Json(json!({ "ok": true })),
+        )
+            .into_response()
+    })
+    .await
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -213,6 +546,274 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
         "Logged you out",
     )
         .into_response()
+}
+
+// --- Nastavení zabezpečení (jen přihlášený admin) ---
+
+fn load_account(state: &AppState) -> Result<AdminAccount, Response> {
+    match state.db.admin_account() {
+        Ok(Some(account)) => Ok(account),
+        Ok(None) => Err(error_response(
+            StatusCode::CONFLICT,
+            "Admin účet zatím neexistuje, dokončete nejdřív setup.",
+        )),
+        Err(err) => {
+            tracing::error!(%err, "čtení admin účtu selhalo");
+            Err(error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal error",
+            ))
+        }
+    }
+}
+
+fn recovery_codes_remaining(account: &AdminAccount) -> usize {
+    account
+        .recovery_codes_hashes
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+        .map(|hashes| hashes.len())
+        .unwrap_or(0)
+}
+
+/// GET /dashboard/api/security/status
+async fn security_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    blocking(move || match load_account(&state) {
+        Ok(account) => json_response(
+            StatusCode::OK,
+            json!({
+                "email": account.email,
+                "totp_enabled": account.totp_enabled,
+                "recovery_codes_remaining": recovery_codes_remaining(&account),
+            }),
+        ),
+        Err(response) => response,
+    })
+    .await
+}
+
+/// POST /dashboard/api/security/password {current_password, new_password}
+async fn security_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let parsed = parse_body(&body);
+    let current = parsed.current_password.unwrap_or_default();
+    let new = parsed.new_password.unwrap_or_default();
+    if new.chars().count() < admin_auth::MIN_PASSWORD_LEN {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "Heslo musí mít aspoň {} znaků.",
+                admin_auth::MIN_PASSWORD_LEN
+            ),
+        );
+    }
+    blocking(move || {
+        let account = match load_account(&state) {
+            Ok(account) => account,
+            Err(response) => return response,
+        };
+        if !admin_auth::verify_password(&current, &account.password_hash) {
+            tracing::warn!(email = %account.email, "změna hesla se špatným současným heslem");
+            return error_response(StatusCode::UNAUTHORIZED, "Současné heslo nesouhlasí.");
+        }
+        let hash = match admin_auth::hash_password(&new) {
+            Ok(hash) => hash,
+            Err(err) => {
+                tracing::error!(%err, "hashování admin hesla selhalo");
+                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
+            }
+        };
+        match state.db.update_admin_password(&hash) {
+            Ok(()) => {
+                tracing::info!(email = %account.email, "admin heslo změněno");
+                json_response(StatusCode::OK, json!({ "ok": true }))
+            }
+            Err(err) => {
+                tracing::error!(%err, "uložení admin hesla selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/security/totp/enable – vygeneruje secret
+/// (zatím nepotvrzený) a vrátí ho s otpauth URI a QR SVG.
+async fn security_totp_enable(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    blocking(move || {
+        let account = match load_account(&state) {
+            Ok(account) => account,
+            Err(response) => return response,
+        };
+        if account.totp_enabled {
+            return error_response(
+                StatusCode::CONFLICT,
+                "2FA už je zapnuté, nejdřív ho vypněte.",
+            );
+        }
+        let secret = admin_auth::generate_totp_secret();
+        if let Err(err) = state.db.set_admin_totp_secret(&secret) {
+            tracing::error!(%err, "uložení TOTP secretu selhalo");
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
+        }
+        let uri = admin_auth::totp_uri(&secret, &account.email).unwrap_or_default();
+        let qr_svg = admin_auth::qr_svg(&uri).unwrap_or_default();
+        json_response(
+            StatusCode::OK,
+            json!({ "secret": secret, "otpauth_uri": uri, "qr_svg": qr_svg }),
+        )
+    })
+    .await
+}
+
+fn new_recovery_codes_json() -> (Vec<String>, String) {
+    let codes = admin_auth::generate_recovery_codes();
+    let hashes: Vec<String> = codes
+        .iter()
+        .map(|code| admin_auth::recovery_code_hash(code))
+        .collect();
+    let json = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_owned());
+    (codes, json)
+}
+
+/// POST /dashboard/api/security/totp/confirm {code} – potvrdí
+/// zapnutí 2FA kódem z aplikace a vrátí záložní kódy (jednou).
+async fn security_totp_confirm(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let code = parse_body(&body).code.unwrap_or_default();
+    blocking(move || {
+        let account = match load_account(&state) {
+            Ok(account) => account,
+            Err(response) => return response,
+        };
+        if account.totp_enabled {
+            return error_response(StatusCode::CONFLICT, "2FA už je zapnuté.");
+        }
+        let Some(secret) = &account.totp_secret else {
+            return error_response(StatusCode::CONFLICT, "Nejdřív vygenerujte secret pro 2FA.");
+        };
+        if !admin_auth::verify_totp(secret, &account.email, &code) {
+            tracing::warn!(email = %account.email, "potvrzení 2FA se špatným kódem");
+            return error_response(StatusCode::UNAUTHORIZED, "Neplatný kód.");
+        }
+        let (codes, hashes_json) = new_recovery_codes_json();
+        match state.db.enable_admin_totp(&hashes_json) {
+            Ok(()) => {
+                tracing::info!(email = %account.email, "2FA pro admin dashboard zapnuto");
+                json_response(
+                    StatusCode::OK,
+                    json!({ "ok": true, "recovery_codes": codes }),
+                )
+            }
+            Err(err) => {
+                tracing::error!(%err, "zapnutí 2FA selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/security/totp/disable {current_password, code}
+async fn security_totp_disable(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let parsed = parse_body(&body);
+    let password = parsed.current_password.unwrap_or_default();
+    let code = parsed.code.unwrap_or_default();
+    blocking(move || {
+        let account = match load_account(&state) {
+            Ok(account) => account,
+            Err(response) => return response,
+        };
+        if !account.totp_enabled {
+            return error_response(StatusCode::CONFLICT, "2FA není zapnuté.");
+        }
+        if !admin_auth::verify_password(&password, &account.password_hash) {
+            return error_response(StatusCode::UNAUTHORIZED, "Heslo nesouhlasí.");
+        }
+        if !verify_second_factor(&state, &account, &code) {
+            return error_response(StatusCode::UNAUTHORIZED, "Neplatný kód.");
+        }
+        match state.db.disable_admin_totp() {
+            Ok(()) => {
+                tracing::info!(email = %account.email, "2FA pro admin dashboard vypnuto");
+                json_response(StatusCode::OK, json!({ "ok": true }))
+            }
+            Err(err) => {
+                tracing::error!(%err, "vypnutí 2FA selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/security/recovery/regenerate
+/// {current_password, code?} – nové záložní kódy (staré přestanou
+/// platit), zobrazené jen jednou. Kód je potřeba, jen když je
+/// 2FA zapnuté.
+async fn security_recovery_regenerate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let parsed = parse_body(&body);
+    let password = parsed.current_password.unwrap_or_default();
+    let code = parsed.code.unwrap_or_default();
+    blocking(move || {
+        let account = match load_account(&state) {
+            Ok(account) => account,
+            Err(response) => return response,
+        };
+        if !admin_auth::verify_password(&password, &account.password_hash) {
+            return error_response(StatusCode::UNAUTHORIZED, "Heslo nesouhlasí.");
+        }
+        if account.totp_enabled && !verify_second_factor(&state, &account, &code) {
+            return error_response(StatusCode::UNAUTHORIZED, "Neplatný kód.");
+        }
+        let (codes, hashes_json) = new_recovery_codes_json();
+        match state.db.set_admin_recovery_codes(&hashes_json) {
+            Ok(()) => {
+                tracing::info!(email = %account.email, "záložní kódy admina přegenerovány");
+                json_response(
+                    StatusCode::OK,
+                    json!({ "ok": true, "recovery_codes": codes }),
+                )
+            }
+            Err(err) => {
+                tracing::error!(%err, "uložení záložních kódů selhalo");
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
+            }
+        }
+    })
+    .await
 }
 
 fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
@@ -237,8 +838,20 @@ pub fn router() -> Router<AppState> {
         .route("/backups", get(backups))
         .route("/config", get(config_page))
         .route("/logs", get(logs))
+        .route("/security", get(security_page))
+        .route("/setup", post(setup))
         .route("/login", post(login))
+        .route("/login/totp", post(login_totp))
         .route("/logout", post(logout))
+        .route("/api/security/status", get(security_status))
+        .route("/api/security/password", post(security_password))
+        .route("/api/security/totp/enable", post(security_totp_enable))
+        .route("/api/security/totp/confirm", post(security_totp_confirm))
+        .route("/api/security/totp/disable", post(security_totp_disable))
+        .route(
+            "/api/security/recovery/regenerate",
+            post(security_recovery_regenerate),
+        )
         .route(
             "/assets/dashboard.css",
             get(|| async {

@@ -13,6 +13,7 @@
 //! Fáze 5 · Provoz: zálohy, cache souborů/DLC, e-maily,
 //! metriky a logování do `latest.log`.
 
+pub mod admin_auth;
 pub mod app;
 pub mod backup;
 pub mod config;

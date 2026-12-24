@@ -50,6 +50,20 @@ async fn main() -> anyhow::Result<()> {
         "databáze připravena"
     );
 
+    // Nouzový reset admin účtu dashboardu (zapomenuté heslo/2FA):
+    // admin_reset = true v configu účet při startu smaže a
+    // dashboard znovu nabídne setup. Volbu pak zase vypnout.
+    if config.admin_reset {
+        match db.delete_admin_account() {
+            Ok(removed) => tracing::warn!(
+                removed,
+                "admin_reset je zapnutý – admin účet smazán, dashboard nabídne nový setup; \
+                 po vytvoření účtu admin_reset v config.toml zase vypni"
+            ),
+            Err(err) => tracing::error!(%err, "smazání admin účtu (admin_reset) selhalo"),
+        }
+    }
+
     let sessions = Arc::new(SessionManager::default());
     spawn_session_cleanup(Arc::clone(&sessions));
 

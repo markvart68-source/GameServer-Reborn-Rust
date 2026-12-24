@@ -923,6 +923,143 @@ impl Database {
             params![cutoff],
         )?)
     }
+
+    // --- Admin účet dashboardu (e-mail + heslo + 2FA) ---
+
+    /// Jediný admin účet, pokud už byl vytvořen setupem.
+    pub fn admin_account(&self) -> Result<Option<AdminAccount>, DbError> {
+        Ok(self
+            .lock()
+            .query_row(
+                "SELECT email, password_hash, totp_secret, totp_enabled,
+                        recovery_codes_hashes, created_at
+                 FROM AdminAccount LIMIT 1",
+                [],
+                |row| {
+                    Ok(AdminAccount {
+                        email: row.get(0)?,
+                        password_hash: row.get(1)?,
+                        totp_secret: row.get(2)?,
+                        totp_enabled: row.get::<_, i64>(3)? != 0,
+                        recovery_codes_hashes: row.get(4)?,
+                        created_at: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Vytvoří admin účet, jen pokud ještě žádný neexistuje
+    /// (setup při prvním spuštění). Vrací false, pokud už
+    /// účet existuje – setup pak nesmí proběhnout znovu.
+    pub fn create_admin_account(
+        &self,
+        email: &str,
+        password_hash: &str,
+        created_at: i64,
+    ) -> Result<bool, DbError> {
+        let conn = self.lock();
+        let inserted = conn.execute(
+            "INSERT INTO AdminAccount (email, password_hash, created_at)
+             SELECT ?1, ?2, ?3
+             WHERE NOT EXISTS (SELECT 1 FROM AdminAccount)",
+            params![email, password_hash, created_at],
+        )?;
+        Ok(inserted == 1)
+    }
+
+    pub fn update_admin_password(&self, password_hash: &str) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE AdminAccount SET password_hash = ?1",
+            params![password_hash],
+        )?;
+        Ok(())
+    }
+
+    /// Uloží (nepotvrzený) TOTP secret při zapínání 2FA.
+    pub fn set_admin_totp_secret(&self, secret: &str) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE AdminAccount SET totp_secret = ?1, totp_enabled = 0",
+            params![secret],
+        )?;
+        Ok(())
+    }
+
+    /// Potvrdí zapnutí 2FA a uloží hashe záložních kódů
+    /// (JSON pole hex řetězců).
+    pub fn enable_admin_totp(&self, recovery_codes_hashes: &str) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE AdminAccount SET totp_enabled = 1, recovery_codes_hashes = ?1",
+            params![recovery_codes_hashes],
+        )?;
+        Ok(())
+    }
+
+    /// Vypne 2FA a smaže secret i záložní kódy.
+    pub fn disable_admin_totp(&self) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE AdminAccount
+             SET totp_secret = NULL, totp_enabled = 0, recovery_codes_hashes = NULL",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_admin_recovery_codes(&self, recovery_codes_hashes: &str) -> Result<(), DbError> {
+        self.lock().execute(
+            "UPDATE AdminAccount SET recovery_codes_hashes = ?1",
+            params![recovery_codes_hashes],
+        )?;
+        Ok(())
+    }
+
+    /// Spotřebuje záložní kód podle hashe (jednorázový):
+    /// pokud hash existuje, odstraní ho a vrátí true.
+    /// Čtení i zápis probíhá pod jedním zámkem spojení.
+    pub fn consume_admin_recovery_code(&self, hash: &str) -> Result<bool, DbError> {
+        let conn = self.lock();
+        let stored: Option<Option<String>> = conn
+            .query_row(
+                "SELECT recovery_codes_hashes FROM AdminAccount LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(Some(json)) = stored else {
+            return Ok(false);
+        };
+        let mut hashes: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+        let Some(position) = hashes.iter().position(|h| h == hash) else {
+            return Ok(false);
+        };
+        hashes.remove(position);
+        let updated = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_owned());
+        conn.execute(
+            "UPDATE AdminAccount SET recovery_codes_hashes = ?1",
+            params![updated],
+        )?;
+        Ok(true)
+    }
+
+    /// Smaže admin účet (nouzový reset přes `admin_reset`
+    /// v konfiguraci při startu serveru).
+    pub fn delete_admin_account(&self) -> Result<usize, DbError> {
+        Ok(self.lock().execute("DELETE FROM AdminAccount", [])?)
+    }
+}
+
+/// Řádek tabulky AdminAccount – přihlášení do admin dashboardu.
+/// Heslo je jen argon2 hash, záložní kódy jen SHA-256 hashe
+/// (JSON pole), TOTP secret base32.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdminAccount {
+    pub email: String,
+    pub password_hash: String,
+    pub totp_secret: Option<String>,
+    pub totp_enabled: bool,
+    pub recovery_codes_hashes: Option<String>,
+    /// Unix sekundy vytvoření účtu.
+    pub created_at: i64,
 }
 
 /// Řádek tabulky FriendVisits (modul 20).
@@ -1003,6 +1140,14 @@ CREATE TABLE IF NOT EXISTS FriendActions (
 );
 CREATE INDEX IF NOT EXISTS idx_friendactions_owner ON FriendActions(landOwnerMayhemId, actionTime);
 CREATE INDEX IF NOT EXISTS idx_friendactions_visitor ON FriendActions(visitorMayhemId, landOwnerMayhemId);
+CREATE TABLE IF NOT EXISTS AdminAccount (
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    totp_secret TEXT,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    recovery_codes_hashes TEXT,
+    created_at INTEGER NOT NULL
+);
 ";
 
 #[cfg(test)]

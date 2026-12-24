@@ -44,6 +44,11 @@ pub struct AppState {
     /// Přihlášení admin dashboardu: náhodný session token → čas vytvoření.
     /// Cookie tedy neobsahuje samotný admin_key jako v originálu.
     pub admin_sessions: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Čekající druhé kroky přihlášení (heslo OK, čeká se na
+    /// TOTP kód): náhodný token → (e-mail, čas vytvoření).
+    pub admin_pending_2fa: Arc<Mutex<HashMap<String, (String, Instant)>>>,
+    /// Rate limiter neúspěšných přihlášení do dashboardu.
+    pub login_rate_limiter: Arc<Mutex<crate::admin_auth::LoginRateLimiter>>,
     /// Zálohy (Fáze 5, modul 24).
     pub backups: Arc<BackupManager>,
     /// Cache JSON konfigurací (Fáze 5, modul 25).
@@ -75,6 +80,10 @@ impl AppState {
             running: Arc::new(AtomicBool::new(true)),
             config_path: Arc::new(PathBuf::from("config.toml")),
             admin_sessions: Arc::new(Mutex::new(HashMap::new())),
+            admin_pending_2fa: Arc::new(Mutex::new(HashMap::new())),
+            login_rate_limiter: Arc::new(
+                Mutex::new(crate::admin_auth::LoginRateLimiter::default()),
+            ),
             backups,
             file_cache: Arc::new(JsonCache::default()),
             maintenance: Arc::new(tokio::sync::RwLock::new(())),

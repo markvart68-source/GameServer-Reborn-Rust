@@ -67,8 +67,10 @@ cargo build --release
 ```
 
 Při prvním startu se vytvoří `config.toml` s vygenerovaným `admin_key`
-a databáze `data/users.db` (schéma kompatibilní s originálem, takže jde
-použít i existující databázi). Ukázka konfigurace je v `config.example.toml`;
+(pro API hlavičku `x-admin-key`) a databáze `data/users.db` (schéma
+kompatibilní s originálem, takže jde použít i existující databázi).
+Admin účet pro dashboard si při prvním otevření `/dashboard`
+vytvoříš v setup formuláři (e-mail + heslo, viz níže). Ukázka konfigurace je v `config.example.toml`;
 vybrané hodnoty lze přepsat proměnnými prostředí `GSR_*` (port i přes
 `LISTEN_PORT` jako v originálu). Cestu ke konfiguraci lze předat jako argument:
 `cargo run --release -- moje-config.toml`.
@@ -100,8 +102,9 @@ Server standardně naslouchá na portu 4242:
   hlavička `x-admin-key`; `metrics_require_admin = false` vrací
   veřejné chování originálu)
 - Admin dashboard na `/dashboard` (general, event, users, players,
-  savefiles, backups, config, logs) a jeho JSON API pod
-  `/dashboard/api/...`; přihlášení klíčem `admin_key` z konfigurace
+  savefiles, backups, config, logs, zabezpečení) a jeho JSON API pod
+  `/dashboard/api/...`; přihlášení e-mailem a heslem, volitelně
+  s dvoufázovým ověřením (TOTP)
 - User dashboard na `/userdash` (registrace a přihlášení e-mailem
   s ověřovacím kódem, změna jména/e-mailu, import/export města,
   správa přátel, smazání účtu) a API pod `/userdash/api/...`
@@ -194,8 +197,7 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   Authorization hlavička vrací 400 (originál spadl/neodpověděl).
 - Admin routy (`/mh/games/admin/resetTimers/...` a
   `admin/inspectLand/...`) už nejsou veřejné jako v originálu:
-  vyžadují admin session z dashboardu, hlavičku `x-admin-key`,
-  případně kompatibilní cookie `adminKey` se správným klíčem.
+  vyžadují admin session z dashboardu, nebo hlavičku `x-admin-key`.
 - Vědomé opravy bugů originálu: currency používá `starting_donuts`
   i v GET (originál četl neexistující `initialDonutAmount`),
   extraLandUpdate pracuje s právě odvozenou cestou k měně (originál
@@ -214,12 +216,30 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   a obrázek user dashboardu jsou převzaté pod GPL-3.0 v `assets/`
   a vložené do binárky. Cesty `/dashboard`, `/userdash` a tvary
   většiny JSON odpovědí zůstávají kompatibilní s originálem.
-- Admin login porovnává `admin_key` v konstantním čase. Cookie
-  `adminSession` obsahuje jen náhodný server-side session token
-  (platnost 48 h), ne samotný klíč jako v originálu; je HttpOnly
-  a SameSite=Strict. Pro API klienty zůstává kompatibilita přes
-  hlavičku `x-admin-key` a původní cookie `adminKey`. Prázdný
-  `admin_key` nepustí nikoho. Logout session na serveru ruší.
+- Přihlášení do admin dashboardu je e-mailem a heslem. Při prvním
+  spuštění bez admin účtu dashboard nabídne setup formulář
+  (e-mail, heslo aspoň 10 znaků); setup endpoint funguje, jen
+  dokud žádný účet neexistuje. Heslo se ukládá jen jako argon2id
+  hash v tabulce `AdminAccount` v `users.db`. V sekci
+  **Zabezpečení** (`/dashboard/security`) jde heslo změnit a
+  zapnout dvoufázové ověření (2FA): TOTP kód z autentizační
+  aplikace (QR kód i ruční zadání secretu) a 8 jednorázových
+  záložních kódů, které se zobrazí jen jednou (v DB jsou jen
+  jejich SHA-256 hashe). Přihlášení s 2FA má druhý krok pro
+  6místný kód, nebo záložní kód. Neúspěšná přihlášení omezuje
+  rate limiter: po 5 neúspěších se IP i e-mail zamknou na
+  15 minut. Cookie `adminSession` obsahuje jen náhodný
+  server-side session token (platnost 48 h), je HttpOnly a
+  SameSite=Strict; logout session na serveru ruší.
+- `admin_key` z konfigurace už neslouží k přihlášení v prohlížeči,
+  zůstává jen pro API klienty přes hlavičku `x-admin-key`
+  (skripty, metriky), porovnává se v konstantním čase. Původní
+  cookie `adminKey` už nefunguje. Nouzový reset admin účtu
+  (zapomenuté heslo i 2FA): v `config.toml` nastav
+  `admin_reset = true` a restartuj server – účet se při startu
+  smaže a dashboard znovu nabídne setup. Po vytvoření nového
+  účtu `admin_reset` zase vypni, jinak se účet smaže při každém
+  startu.
 - User dashboard používá cookie `userToken` s `UserAccessToken`
   hráče (HttpOnly, SameSite=Strict) jako originál. Ověřovací kód
   se při loginu kontroluje, když je zapnuté SMTP **nebo** TSTO API

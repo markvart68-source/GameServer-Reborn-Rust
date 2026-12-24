@@ -1,32 +1,68 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="cs">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dashboard | Login</title>
+<title>Dashboard | Přihlášení</title>
 <link rel="stylesheet" href="/dashboard/assets/dashboard.css">
 </head>
 <body>
 <main class="content-container"><div class="content-wrapper">
 <h1>Server Admin</h1>
 <form id="login-form">
-  <label for="key">Admin key</label>
-  <input type="password" id="key" name="key" autocomplete="current-password" required>
-  <button type="submit">Login</button>
+  <label for="email">E-mail</label>
+  <input type="email" id="email" name="email" autocomplete="username" required>
+  <label for="password">Heslo</label>
+  <input type="password" id="password" name="password" autocomplete="current-password" required>
+  <button type="submit">Přihlásit se</button>
   <p id="msg" role="alert"></p>
+</form>
+<form id="totp-form" hidden>
+  <p>Zadejte 6místný kód z autentizační aplikace, nebo záložní kód.</p>
+  <label for="code">Ověřovací kód</label>
+  <input type="text" id="code" name="code" autocomplete="one-time-code" inputmode="numeric" required>
+  <button type="submit">Ověřit</button>
+  <p id="totp-msg" role="alert"></p>
 </form>
 </div></main>
 <script>
-document.getElementById('login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const key = document.getElementById('key').value;
-  const res = await fetch('/dashboard/login', {
+async function postJson(path, body) {
+  const res = await fetch(path, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({key})
+    body: JSON.stringify(body)
   });
-  if (res.ok) { location.href = '/dashboard'; }
-  else { document.getElementById('msg').textContent = 'Invalid Key'; }
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  return {ok: res.ok, status: res.status, data};
+}
+document.getElementById('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = await postJson('/dashboard/login', {
+    email: document.getElementById('email').value,
+    password: document.getElementById('password').value
+  });
+  if (r.ok && r.data && r.data.totp_required) {
+    document.getElementById('login-form').hidden = true;
+    document.getElementById('totp-form').hidden = false;
+    document.getElementById('code').focus();
+  } else if (r.ok) {
+    location.href = '/dashboard';
+  } else {
+    document.getElementById('msg').textContent =
+      (r.data && r.data.error) || 'Přihlášení selhalo.';
+  }
+});
+document.getElementById('totp-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = await postJson('/dashboard/login/totp', {
+    code: document.getElementById('code').value
+  });
+  if (r.ok) { location.href = '/dashboard'; }
+  else {
+    document.getElementById('totp-msg').textContent =
+      (r.data && r.data.error) || 'Ověření selhalo.';
+  }
 });
 </script>
 </body>

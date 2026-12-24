@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Přihlášení do admin dashboardu e-mailem a heslem místo
+  `admin_key`: setup admin účtu při prvním spuštění (heslo jen
+  jako argon2id hash v `users.db`), volitelné dvoufázové ověření
+  TOTP (QR kód, secret, 8 jednorázových záložních kódů), změna
+  hesla a správa 2FA v sekci Zabezpečení, rate limiting
+  přihlášení (zámek IP i e-mailu po 5 neúspěších).
+  `admin_key` zůstává jen pro API hlavičku `x-admin-key`;
+  nouzový reset účtu přes `admin_reset = true` v configu.
 - Autoupdater: kontrola nové verze na GitHubu jednou po spuštění
   serveru (ne periodicky). Režimy `auto_update = "off" | "check" |
   "auto"` (výchozí `check` – jen upozornění v logu a dashboardu),

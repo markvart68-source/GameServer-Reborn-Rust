@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard | Vytvoření admin účtu</title>
+<link rel="stylesheet" href="/dashboard/assets/dashboard.css">
+</head>
+<body>
+<main class="content-container"><div class="content-wrapper">
+<h1>Server Admin</h1>
+<p>První spuštění: vytvořte si admin účet pro dashboard.
+Dvoufázové ověření (2FA) si pak můžete zapnout v sekci Zabezpečení.</p>
+<form id="setup-form">
+  <label for="email">E-mail</label>
+  <input type="email" id="email" name="email" autocomplete="username" required>
+  <label for="password">Heslo (aspoň 10 znaků)</label>
+  <input type="password" id="password" name="password" autocomplete="new-password" minlength="10" required>
+  <label for="password-confirm">Heslo znovu</label>
+  <input type="password" id="password-confirm" name="password-confirm" autocomplete="new-password" minlength="10" required>
+  <button type="submit">Vytvořit admin účet</button>
+  <p id="msg" role="alert"></p>
+</form>
+</div></main>
+<script>
+document.getElementById('setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await fetch('/dashboard/setup', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      email: document.getElementById('email').value,
+      password: document.getElementById('password').value,
+      password_confirm: document.getElementById('password-confirm').value
+    })
+  });
+  if (res.ok) { location.href = '/dashboard/security'; }
+  else {
+    let data = null;
+    try { data = await res.json(); } catch (err) {}
+    document.getElementById('msg').textContent =
+      (data && data.error) || 'Vytvoření účtu selhalo.';
+  }
+});
+</script>
+</body>
+</html>

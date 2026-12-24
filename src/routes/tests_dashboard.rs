@@ -15,6 +15,8 @@ use crate::db::{Database, UserRecord};
 use crate::session::SessionManager;
 
 const ADMIN_KEY: &str = "test-admin-key";
+const ADMIN_EMAIL: &str = "admin@example.com";
+const ADMIN_PASSWORD: &str = "spravne-heslo-123";
 
 struct Fixture {
     app: AppService,
@@ -176,21 +178,43 @@ async fn call_json(
     .await
 }
 
+/// Setup admin účtu (první spuštění) a session cookie z něj.
+/// Při opakovaném volání nad stejnou fixturou se místo setupu
+/// přihlásí e-mailem a heslem.
 async fn admin_cookie(app: &AppService) -> String {
     let response = call_json(
         app,
         "POST",
-        "/dashboard/login",
+        "/dashboard/setup",
         &[],
-        json!({"key": ADMIN_KEY}),
+        json!({
+            "email": ADMIN_EMAIL,
+            "password": ADMIN_PASSWORD,
+            "password_confirm": ADMIN_PASSWORD
+        }),
     )
     .await;
+    let response = if response.status == StatusCode::CONFLICT {
+        call_json(
+            app,
+            "POST",
+            "/dashboard/login",
+            &[],
+            json!({"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}),
+        )
+        .await
+    } else {
+        response
+    };
     assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-    assert_eq!(response.text(), "Valid Key");
     let set_cookie = response.set_cookie();
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
     assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
     assert!(!set_cookie.contains(ADMIN_KEY), "cookie nesmí nést klíč");
+    assert!(
+        !set_cookie.contains(ADMIN_PASSWORD),
+        "cookie nesmí nést heslo"
+    );
     response.cookie_pair("adminSession")
 }
 
@@ -237,33 +261,78 @@ fn multipart_body(fields: &[(&str, &str)], town: Option<&[u8]>) -> (String, Vec<
 async fn admin_login_session_and_logout() {
     let fx = fixture();
 
+    // Bez admin účtu dashboard nabídne setup, ne login.
     let response = call(&fx.app, "GET", "/dashboard", &[], Body::empty()).await;
     assert_eq!(response.status, StatusCode::OK);
-    assert!(response.text().contains("Admin key"));
+    assert!(response.text().contains("Vytvořit admin účet"));
     assert!(!response.text().contains("<h1>General</h1>"));
 
+    // Login před setupem nefunguje.
     let response = call_json(
         &fx.app,
         "POST",
         "/dashboard/login",
         &[],
-        json!({"key": "wrong"}),
+        json!({"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}),
     )
     .await;
-    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(response.text(), "Invalid Key");
+    assert_eq!(response.status, StatusCode::CONFLICT);
 
-    let response = call(
-        &fx.app,
-        "GET",
-        "/dashboard/api/general/statistics",
-        &[],
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    // Setup: krátké heslo a neshodná hesla neprojdou.
+    for body in [
+        json!({"email": ADMIN_EMAIL, "password": "kratke", "password_confirm": "kratke"}),
+        json!({"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD, "password_confirm": "jine-heslo-123"}),
+        json!({"email": "neplatny", "password": ADMIN_PASSWORD, "password_confirm": ADMIN_PASSWORD}),
+    ] {
+        let response = call_json(&fx.app, "POST", "/dashboard/setup", &[], body).await;
+        assert_eq!(
+            response.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            response.text()
+        );
+    }
 
     let cookie = admin_cookie(&fx.app).await;
+
+    // Setup podruhé už nejde.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/setup",
+        &[],
+        json!({
+            "email": "jiny@example.com",
+            "password": ADMIN_PASSWORD,
+            "password_confirm": ADMIN_PASSWORD
+        }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+
+    // Bez přihlášení login stránka (e-mail + heslo), špatné heslo 401.
+    let response = call(&fx.app, "GET", "/dashboard", &[], Body::empty()).await;
+    assert!(response.text().contains("Přihlásit se"));
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login",
+        &[],
+        json!({"email": ADMIN_EMAIL, "password": "spatne-heslo-123"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    // Přihlášení admin klíčem v prohlížeči už nefunguje.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login",
+        &[],
+        json!({"key": ADMIN_KEY}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+
     for (path, heading) in [
         ("/dashboard", "<h1>General</h1>"),
         ("/dashboard/event", "<h1>Event</h1>"),
@@ -273,6 +342,7 @@ async fn admin_login_session_and_logout() {
         ("/dashboard/backups", "<h1>Backups</h1>"),
         ("/dashboard/config", "<h1>Configuration</h1>"),
         ("/dashboard/logs", "<h1>Logs</h1>"),
+        ("/dashboard/security", "<h1>Zabezpečení</h1>"),
     ] {
         let response = call(
             &fx.app,
@@ -286,7 +356,8 @@ async fn admin_login_session_and_logout() {
         assert!(response.text().contains(heading), "{path}");
     }
 
-    // Kompatibilní hlavička i původní cookie stále fungují.
+    // Hlavička x-admin-key pro API klienty funguje dál,
+    // původní cookie adminKey už ne.
     let response = call(
         &fx.app,
         "GET",
@@ -305,7 +376,7 @@ async fn admin_login_session_and_logout() {
         Body::empty(),
     )
     .await;
-    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
 
     let response = call(
         &fx.app,
@@ -976,4 +1047,272 @@ async fn user_dashboard_friends_flow() {
     .await;
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.json()["users"].as_array().unwrap().len(), 3);
+}
+
+fn current_totp_code(secret_base32: &str) -> String {
+    let secret = totp_rs::Secret::try_from_base32(secret_base32).unwrap();
+    let totp = totp_rs::Builder::new()
+        .with_algorithm(totp_rs::Algorithm::SHA1)
+        .with_digits(6)
+        .with_skew(1)
+        .with_step_duration(30)
+        .with_secret(secret)
+        .with_account_name(ADMIN_EMAIL)
+        .with_issuer(Some("GameServer-Reborn"))
+        .build()
+        .unwrap();
+    totp.generate_current().to_string()
+}
+
+#[tokio::test]
+async fn admin_two_factor_and_recovery_codes() {
+    let fx = fixture();
+    let cookie = admin_cookie(&fx.app).await;
+    let auth = [("cookie", cookie.as_str())];
+
+    // Stav zabezpečení před zapnutím 2FA.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/security/status",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["email"], ADMIN_EMAIL);
+    assert_eq!(response.json()["totp_enabled"], false);
+
+    // Bez přihlášení nastavení zabezpečení nejde.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/security/status",
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+
+    // Zapnutí 2FA: secret + URI + QR, potvrzení špatným kódem neprojde.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/security/totp/enable",
+        &auth,
+        json!({}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let secret = response.json()["secret"].as_str().unwrap().to_owned();
+    assert!(
+        response.json()["otpauth_uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/")
+    );
+    assert!(response.json()["qr_svg"].as_str().unwrap().contains("<svg"));
+
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/security/totp/confirm",
+        &auth,
+        json!({"code": "000000"}),
+    )
+    .await;
+    // 000000 by výjimečně mohl být platný kód; pak test pokračuje jinak.
+    let recovery_codes: Vec<String> = if response.status == StatusCode::UNAUTHORIZED {
+        let code = current_totp_code(&secret);
+        let response = call_json(
+            &fx.app,
+            "POST",
+            "/dashboard/api/security/totp/confirm",
+            &auth,
+            json!({"code": code}),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        response.json()["recovery_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    } else {
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        response.json()["recovery_codes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(recovery_codes.len(), 8);
+
+    // Přihlášení teď vyžaduje druhý krok.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login",
+        &[],
+        json!({"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["totp_required"], true);
+    let pending = response.cookie_pair("adminPending2fa");
+
+    // Špatný kód neprojde, správný ano.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login/totp",
+        &[("cookie", pending.as_str())],
+        json!({"code": "spatny-kod"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    let code = current_totp_code(&secret);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login/totp",
+        &[("cookie", pending.as_str())],
+        json!({"code": code}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let session = response.cookie_pair("adminSession");
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/general/statistics",
+        &[("cookie", session.as_str())],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+
+    // Záložní kód funguje jednou, podruhé už ne.
+    for (index, expected) in [(0, StatusCode::OK), (0, StatusCode::UNAUTHORIZED)] {
+        let response = call_json(
+            &fx.app,
+            "POST",
+            "/dashboard/login",
+            &[],
+            json!({"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}),
+        )
+        .await;
+        let pending = response.cookie_pair("adminPending2fa");
+        let response = call_json(
+            &fx.app,
+            "POST",
+            "/dashboard/login/totp",
+            &[("cookie", pending.as_str())],
+            json!({"code": recovery_codes[index]}),
+        )
+        .await;
+        assert_eq!(response.status, expected, "{}", response.text());
+    }
+
+    // Vypnutí 2FA vyžaduje heslo i kód; pak stačí zase heslo.
+    let auth = [("cookie", session.as_str())];
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/security/totp/disable",
+        &auth,
+        json!({"current_password": "spatne-heslo-123", "code": current_totp_code(&secret)}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/security/totp/disable",
+        &auth,
+        json!({"current_password": ADMIN_PASSWORD, "code": current_totp_code(&secret)}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login",
+        &[],
+        json!({"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}),
+    )
+    .await;
+    assert_eq!(response.json()["totp_required"], false);
+}
+
+#[tokio::test]
+async fn admin_password_change_and_login_rate_limit() {
+    let fx = fixture();
+    let cookie = admin_cookie(&fx.app).await;
+    let auth = [("cookie", cookie.as_str())];
+
+    // Změna hesla: špatné současné neprojde, správné ano.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/security/password",
+        &auth,
+        json!({"current_password": "spatne-heslo-123", "new_password": "nove-heslo-456"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/security/password",
+        &auth,
+        json!({"current_password": ADMIN_PASSWORD, "new_password": "nove-heslo-456"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+
+    // Staré heslo už nefunguje, nové ano.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login",
+        &[],
+        json!({"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login",
+        &[],
+        json!({"email": ADMIN_EMAIL, "password": "nove-heslo-456"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+
+    // Rate limit: po 5 neúspěších je přihlášení zamčené (429),
+    // a to i se správným heslem.
+    for _ in 0..5 {
+        let response = call_json(
+            &fx.app,
+            "POST",
+            "/dashboard/login",
+            &[],
+            json!({"email": ADMIN_EMAIL, "password": "spatne-heslo-123"}),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    }
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/login",
+        &[],
+        json!({"email": ADMIN_EMAIL, "password": "nove-heslo-456"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::TOO_MANY_REQUESTS);
 }
