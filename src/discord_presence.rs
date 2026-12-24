@@ -9,7 +9,7 @@
 //!
 //! Protokol (framing: opcode u32 LE + délka u32 LE + JSON) je
 //! implementovaný ručně, bez nové závislosti. Vše běží v pozadí
-//! a best-effort: neběžící Discord, špatné app ID ani jiná chyba
+//! a best-effort: neběžící Discord ani jiná chyba
 //! server nikdy neshodí ani nezpomalí – jen se zaloguje (bez
 //! spamu) a připojení se zkouší znovu s rostoucím odstupem.
 
@@ -23,13 +23,12 @@ use crate::app::AppState;
 /// Výchozí text aktivity (`details`), když config nic neříká.
 pub const DEFAULT_PRESENCE_TEXT: &str = "Hosting Project Eden TSTO server by Avariss";
 
-/// ID oficiální Discord aplikace projektu Project Eden. Je to
-/// výchozí hodnota `discord_app_id`, takže provozovatel nemusí
-/// zakládat vlastní aplikaci na Discord Developer Portal;
-/// v konfiguraci jde přepsat vlastním ID (prázdné = presence
-/// se nenastaví). ID aplikace není tajemství – Discord ho
-/// ukazuje každému, kdo aktivitu vidí.
-pub const DEFAULT_APP_ID: &str = "1585536383026466908";
+/// ID oficiální Discord aplikace projektu Project Eden,
+/// hardcodované natvrdo – provozovatel nic nenastavuje,
+/// Rich Presence se jen zapíná/vypíná přepínačem
+/// `discord_presence_enabled`. ID aplikace není tajemství –
+/// Discord ho ukazuje každému, kdo aktivitu vidí.
+pub const APP_ID: &str = "1585536383026466908";
 
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
@@ -54,26 +53,13 @@ trait IpcStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> IpcStream for T {}
 
 /// Spustí pozadí Rich Presence, pokud je zapnuté. Vypnuté (výchozí)
-/// nedělá vůbec nic; zapnuté bez platného app ID jen jednou
-/// upozorní v logu a skončí.
+/// nedělá vůbec nic. App ID je hardcodované ([`APP_ID`]),
+/// jediný přepínač je `discord_presence_enabled`.
 pub fn spawn(state: AppState) {
     if !state.config.discord_presence_enabled {
         return;
     }
-    let app_id = state.config.discord_app_id.trim().to_owned();
-    if !is_valid_app_id(&app_id) {
-        tracing::warn!(
-            "Discord Rich Presence je zapnutý, ale discord_app_id chybí nebo není platné \
-             (číselné ID aplikace z Discord Developer Portal) – presence se nenastaví"
-        );
-        return;
-    }
-    tokio::spawn(run(state, app_id));
-}
-
-/// App ID je snowflake: jen číslice, rozumná délka.
-fn is_valid_app_id(app_id: &str) -> bool {
-    (5..=25).contains(&app_id.len()) && app_id.bytes().all(|b| b.is_ascii_digit())
+    tokio::spawn(run(state, APP_ID.to_owned()));
 }
 
 async fn run(state: AppState, app_id: String) {
@@ -198,16 +184,10 @@ async fn session_inner(
 
 fn check_handshake_response(opcode: u32, payload: &Value) -> anyhow::Result<()> {
     if opcode == OP_CLOSE {
-        anyhow::bail!(
-            "Discord IPC odmítl handshake (zkontroluj discord_app_id): {}",
-            error_message(payload)
-        );
+        anyhow::bail!("Discord IPC odmítl handshake: {}", error_message(payload));
     }
     if payload.get("evt").and_then(Value::as_str) == Some("ERROR") {
-        anyhow::bail!(
-            "Discord IPC odmítl handshake (zkontroluj discord_app_id): {}",
-            error_message(payload)
-        );
+        anyhow::bail!("Discord IPC odmítl handshake: {}", error_message(payload));
     }
     Ok(())
 }
@@ -460,12 +440,9 @@ mod tests {
     }
 
     #[test]
-    fn app_id_validation() {
-        assert!(is_valid_app_id("123456789012345678"));
-        assert!(!is_valid_app_id(""));
-        assert!(!is_valid_app_id("abc"));
-        assert!(!is_valid_app_id("1234"));
-        assert!(!is_valid_app_id("12345678901234567890123456"));
+    fn hardcoded_app_id_is_official_application() {
+        assert_eq!(APP_ID, "1585536383026466908");
+        assert!(APP_ID.bytes().all(|b| b.is_ascii_digit()));
     }
 
     #[test]

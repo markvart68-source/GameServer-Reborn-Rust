@@ -846,32 +846,20 @@ Settings in `config.toml`:
 
 ```toml
 discord_presence_enabled = true
-discord_app_id = "1585536383026466908"   # official project application (default)
 discord_presence_text = "Hosting Project Eden TSTO server by Avariss"
 ```
 
-The Discord application is part of the project: the default
-`discord_app_id` is the ID of the official Project Eden
-application, so just enable `discord_presence_enabled = true`
+The Discord application is built right into the project (its ID
+is hardcoded), so just enable `discord_presence_enabled = true`
 (also possible via the environment
-`GSR_DISCORD_PRESENCE_ENABLED` / `GSR_DISCORD_APP_ID` /
-`GSR_DISCORD_PRESENCE_TEXT`), restart the server and keep the
-Discord client running on the same computer (with "Display
-current activity" enabled in Discord). An older `config.toml`
-may contain `discord_app_id = ""` – delete that line or put the
-ID above into it.
+`GSR_DISCORD_PRESENCE_ENABLED` / `GSR_DISCORD_PRESENCE_TEXT`),
+restart the server and keep the Discord client running on the
+same computer (with "Display current activity" enabled in
+Discord). The old `discord_app_id` key in an older
+`config.toml` is ignored and harmless.
 
-Your own application is optional: on the
-[Discord Developer Portal](https://discord.com/developers/applications),
-create an application (its **name** shows in Discord as the
-activity name; optionally upload an image for it under Rich
-Presence → Art Assets) and put its **Application ID** into
-`discord_app_id` instead of the default. An empty
-`discord_app_id = ""` disables presence even when
-`discord_presence_enabled = true`.
-
-Failure never affects server operation: Discord not running, a
-missing or wrong app ID is only logged (without repeated spam)
+Failure never affects server operation: Discord not running is
+only logged (without repeated spam)
 and the connection is retried with increasing intervals, so after
 Discord starts the activity is set by itself. Text longer than
 128 characters is truncated (Discord's limit); empty text uses the

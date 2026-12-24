@@ -239,25 +239,18 @@ avatars_enabled = true
 # na stejném počítači (details = text níže, state = počet online
 # hráčů + verze serveru; aktualizace každých 30 s a při změně
 # počtu hráčů). V Dockeru/na serveru bez Discordu nemá smysl.
-# Selhání (Discord neběží, špatné app ID) server nikdy neshodí
+# Selhání (Discord neběží) server nikdy neshodí
 # ani nezpomalí – jen se zaloguje a zkouší se to znovu.
 # EN: Discord Rich Presence (optional, off by default): via local Discord IPC
 # EN: the server sets an activity in the Discord client running on the same
 # EN: computer (details = text below, state = online player count + server
 # EN: version; updated every 30 s and when the player count changes). Pointless
-# EN: in Docker/on a server without Discord. Failure (Discord not running, bad
-# EN: app ID) never crashes or slows the server – it is only logged and retried.
+# EN: in Docker/on a server without Discord. Failure (Discord not running)
+# EN: never crashes or slows the server – it is only logged and retried.
+# Discord aplikace je vestavěná v projektu (ID hardcodované),
+# stačí zapnout výše. Starý klíč discord_app_id se ignoruje.
+# EN: The Discord application is built into the project (hardcoded
+# EN: ID), just enable it above. The old discord_app_id key is ignored.
 discord_presence_enabled = false
-# ID Discord aplikace. Výchozí je oficiální aplikace projektu
-# Project Eden, vlastní zakládat netřeba. Můžeš přepsat ID vlastní
-# aplikace z https://discord.com/developers/applications (její
-# název se v Discordu ukáže jako název aktivity).
-# Prázdné = presence nenastavovat.
-# EN: Discord application ID. The default is the official Project
-# EN: Eden application, no need to create your own. You can override
-# EN: it with your own application's ID from
-# EN: https://discord.com/developers/applications (its name shows in
-# EN: Discord as the activity name). Empty = do not set presence.
-discord_app_id = "1585536383026466908"
 # Text aktivity; prázdný = výchozí text níže.
 discord_presence_text = "Hosting Project Eden TSTO server by Avariss"
