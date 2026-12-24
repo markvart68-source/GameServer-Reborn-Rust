@@ -216,6 +216,20 @@ async fn send_code(State(state): State<AppState>, body: Bytes) -> Response {
         )
             .into_response();
     }
+    // Přísný limit odesílání kódů na e-mail (IP limit řeší
+    // middleware); chrání před spamem kódů na cizí adresu.
+    if let Some(retry_after) = crate::rate_limit::check_code_email_limit(&state, &email) {
+        tracing::warn!("rate limit ověřovacích kódů pro e-mail překročen (userdash sendCode)");
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(
+                header::RETRY_AFTER,
+                retry_after.as_secs().max(1).to_string(),
+            )],
+            "Too many requests",
+        )
+            .into_response();
+    }
     if state.config.use_tsto_api {
         super::identity::send_code_via_tsto(&state, &email).await;
     } else if state.config.use_smtp {

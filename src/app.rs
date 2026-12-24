@@ -6,12 +6,13 @@
 //! API routy ([`crate::routes`]) a server-status middleware.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use axum::extract::{MatchedPath, Request, State};
+use axum::extract::{ConnectInfo, MatchedPath, Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -41,14 +42,19 @@ pub struct AppState {
     pub running: Arc<AtomicBool>,
     /// Cesta ke config souboru pro dashboard (čtení/úprava konfigurace).
     pub config_path: Arc<PathBuf>,
-    /// Přihlášení admin dashboardu: náhodný session token → čas vytvoření.
+    /// Přihlášení admin dashboardu: náhodný session token →
+    /// (čas vytvoření, e-mail admina pro audit log).
     /// Cookie tedy neobsahuje samotný admin_key jako v originálu.
-    pub admin_sessions: Arc<Mutex<HashMap<String, Instant>>>,
+    pub admin_sessions: Arc<Mutex<HashMap<String, (Instant, String)>>>,
     /// Čekající druhé kroky přihlášení (heslo OK, čeká se na
     /// TOTP kód): náhodný token → (e-mail, čas vytvoření).
     pub admin_pending_2fa: Arc<Mutex<HashMap<String, (String, Instant)>>>,
     /// Rate limiter neúspěšných přihlášení do dashboardu.
     pub login_rate_limiter: Arc<Mutex<crate::admin_auth::LoginRateLimiter>>,
+    /// Rate limit herního API (na IP), viz [`crate::rate_limit`].
+    pub game_rate_limiter: Arc<Mutex<crate::rate_limit::SlidingWindowLimiter>>,
+    /// Rate limit odesílání ověřovacích kódů (na IP i e-mail).
+    pub code_rate_limiter: Arc<Mutex<crate::rate_limit::SlidingWindowLimiter>>,
     /// Zálohy (Fáze 5, modul 24).
     pub backups: Arc<BackupManager>,
     /// Cache JSON konfigurací (Fáze 5, modul 25).
@@ -84,6 +90,12 @@ impl AppState {
             login_rate_limiter: Arc::new(
                 Mutex::new(crate::admin_auth::LoginRateLimiter::default()),
             ),
+            game_rate_limiter: Arc::new(Mutex::new(
+                crate::rate_limit::SlidingWindowLimiter::default(),
+            )),
+            code_rate_limiter: Arc::new(Mutex::new(
+                crate::rate_limit::SlidingWindowLimiter::default(),
+            )),
             backups,
             file_cache: Arc::new(JsonCache::default()),
             maintenance: Arc::new(tokio::sync::RwLock::new(())),
@@ -104,6 +116,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::routes::router(&state.config))
         .fallback(not_found)
         .layer(from_fn_with_state(state.clone(), server_status))
+        .layer(from_fn_with_state(state.clone(), rate_limit_middleware))
         .layer(from_fn_with_state(state.clone(), metrics_middleware))
         .layer(CompressionLayer::new())
         // Originál posílá Access-Control-Allow-Origin: * pro herní klient.
@@ -127,6 +140,73 @@ pub fn service(state: AppState) -> AppService {
             .layer(from_fn(normalize_double_slash))
             .service(router(state)),
     )
+}
+
+/// Rate limiting (viz [`crate::rate_limit`]): herní API na IP
+/// a odesílání ověřovacích kódů na IP (e-mailový limit kódů
+/// kontrolují až handlery po validaci). Dashboard, DLC,
+/// health ani metriky se neomezují. Překročení → 429
+/// s hlavičkou `Retry-After`.
+async fn rate_limit_middleware(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    let is_code =
+        crate::rate_limit::is_code_send_path(path) && request.method() == axum::http::Method::POST;
+    let is_game = crate::rate_limit::is_game_api_path(path);
+    if is_code || is_game {
+        let connect_info = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .copied();
+        let ip = crate::rate_limit::client_ip(request.headers(), connect_info.as_ref());
+        let retry_after = if is_code {
+            let key = format!("code-ip:{ip}");
+            state
+                .code_rate_limiter
+                .lock()
+                .expect("code rate limiter mutex je otrávený")
+                .check(
+                    &key,
+                    state.config.rate_limit_code_ip_per_10_minutes,
+                    crate::rate_limit::CODE_WINDOW,
+                )
+        } else {
+            let key = format!("game-ip:{ip}");
+            state
+                .game_rate_limiter
+                .lock()
+                .expect("game rate limiter mutex je otrávený")
+                .check(
+                    &key,
+                    state.config.rate_limit_game_per_minute,
+                    crate::rate_limit::GAME_WINDOW,
+                )
+        };
+        if let Some(retry_after) = retry_after {
+            tracing::warn!(%ip, path, "rate limit překročen, vracím 429");
+            let retry_secs = retry_after.as_secs().max(1).to_string();
+            // Tvar odpovědi podle endpointu: progreg/code čeká
+            // JSON s message, ostatní prostý text.
+            if path == "/proxy/identity/progreg/code" {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [(header::RETRY_AFTER, retry_secs)],
+                    Json(serde_json::json!({ "message": "Too many requests" })),
+                )
+                    .into_response();
+            }
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, retry_secs)],
+                "Too many requests",
+            )
+                .into_response();
+        }
+    }
+    next.run(request).await
 }
 
 /// serverStatusMiddleware originálu: vypnutý server vrací 503 všude

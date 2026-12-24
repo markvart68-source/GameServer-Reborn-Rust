@@ -25,6 +25,7 @@ pub mod friend_visits;
 pub mod logging;
 pub mod metrics;
 pub mod proto;
+pub mod rate_limit;
 pub mod routes;
 pub mod session;
 pub mod updater;

@@ -13,7 +13,7 @@ use axum::routing::{get, post};
 use prost::Message;
 
 use super::common::{OK_RESOURCES_XML, blocking, xml_response};
-use super::dashboard::{admin_unauthorized, is_admin};
+use super::dashboard::{admin_actor, admin_unauthorized, audit, is_admin};
 use crate::app::AppState;
 use crate::proto::data;
 
@@ -43,6 +43,7 @@ async fn reset_timers(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     blocking(move || {
         let save_path = match land_save_path(&state, &mayhem_id) {
             Ok(Some(path)) => path,
@@ -87,6 +88,12 @@ async fn reset_timers(
             return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset timers").into_response();
         }
         tracing::info!(mayhem_id, "friend timery resetovány");
+        audit(
+            &state,
+            &actor,
+            "user_reset_timers",
+            &format!("mayhemId={mayhem_id}"),
+        );
         xml_response(OK_RESOURCES_XML)
     })
     .await

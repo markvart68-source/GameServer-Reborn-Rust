@@ -121,3 +121,5 @@ mod tests_auth;
 mod tests_dashboard;
 #[cfg(test)]
 mod tests_ops;
+#[cfg(test)]
+mod tests_security;

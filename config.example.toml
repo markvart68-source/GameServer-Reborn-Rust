@@ -60,3 +60,13 @@ auto_update = "check"
 update_channel = "stable"
 # Repozitář s aktualizacemi je veřejný a pevně daný v kódu,
 # nejde změnit a žádný GitHub token není potřeba.
+# Rate limiting (0 = vypnuto). Herní API: max. requestů za minutu
+# z jedné IP; výchozích 600 je vysoko nad běžným hraním, chrání
+# jen proti záplavě requestů. Dashboard, DLC stahování ani
+# /health se neomezují.
+rate_limit_game_per_minute = 600
+# Odesílání ověřovacích kódů e-mailem (progreg/code a userdash
+# sendCode): max. kódů za 10 minut na jeden e-mail a na jednu IP.
+# Při překročení server vrací 429 s hlavičkou Retry-After.
+rate_limit_code_email_per_10_minutes = 5
+rate_limit_code_ip_per_10_minutes = 20

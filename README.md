@@ -269,6 +269,37 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   sessions. `players/count` zůstává veřejný jako v originálu,
   vrací ale jen počet aktivních hráčů.
 
+### Rate limiting a audit log
+
+- **Rate limiting** chrání proti zneužití, neomezuje běžné
+  hraní (limity jdou změnit v `config.toml`, 0 = vypnuto,
+  změny platí po restartu):
+  - herní API: `rate_limit_game_per_minute = 600` requestů za
+    minutu z jedné IP,
+  - odesílání ověřovacích kódů e-mailem (`progreg/code`
+    a userdash `sendCode`):
+    `rate_limit_code_email_per_10_minutes = 5` na jeden e-mail
+    a `rate_limit_code_ip_per_10_minutes = 20` na jednu IP
+    za 10 minut.
+  Při překročení server vrací `429` s hlavičkou `Retry-After`.
+  Dashboard (včetně statiky), DLC stahování ani `/health`
+  se neomezují. IP klienta se bere z `x-forwarded-for`
+  (server za reverse proxy/tunelem), jinak ze skutečné
+  adresy spojení.
+- **Audit log admin akcí** v tabulce `AdminAuditLog`
+  v `users.db`: kdo (e-mail admina, nebo `x-admin-key` pro
+  API klienty), co, kdy a detail bez citlivých dat (nikdy
+  hesla, kódy ani secrety; u změn konfigurace jen názvy
+  klíčů). Loguje se setup/login/logout, změna hesla a 2FA,
+  změny konfigurace, start/stop/restart serveru, zálohy
+  (vytvoření/smazání/obnova), kontrola a instalace
+  aktualizace, uživatelské akce (úprava, mazání, donuty,
+  reset timerů, upload/export/mazání savefile), vyčištění
+  logů a změny eventu. Drží se posledních 10 000 záznamů.
+  Zobrazení: sekce **Audit log** v dashboardu
+  (`/dashboard/audit`), API `GET /dashboard/api/audit?limit=200`
+  (jen pro admina).
+
 ## Provoz (Fáze 5)
 
 - **Zálohy (modul 24):** ZIP adresáře `data/` včetně

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Rate limiting herního API a ověřovacích kódů (konfigurovatelné
+  v `config.toml`, 0 = vypnuto): herní API max. 600 requestů/min
+  na IP (`rate_limit_game_per_minute`, vysoko nad běžným hraním),
+  odesílání ověřovacích kódů (progreg/code + userdash sendCode)
+  max. 5 kódů/10 min na e-mail a 20/10 min na IP
+  (`rate_limit_code_email_per_10_minutes`,
+  `rate_limit_code_ip_per_10_minutes`). Při překročení 429
+  s `Retry-After`. Dashboard, DLC stahování ani `/health`
+  se neomezují.
+- Audit log admin akcí: tabulka `AdminAuditLog` v `users.db`
+  (kdo – e-mail admina nebo `x-admin-key`, co, kdy, detail bez
+  citlivých dat; drží se posledních 10 000 záznamů). Loguje se
+  setup/login/logout, změna hesla a 2FA, změny konfigurace
+  (jen názvy klíčů), start/stop/restart, zálohy
+  (create/delete/restore), update check/apply, uživatelské
+  akce (úprava, mazání, donuty, reset timerů, savefiles)
+  a změny eventu. Zobrazení v dashboardu v sekci Audit log
+  (`/dashboard/audit`, API `/dashboard/api/audit`).
 - Přihlášení do admin dashboardu e-mailem a heslem místo
   `admin_key`: setup admin účtu při prvním spuštění (heslo jen
   jako argon2id hash v `users.db`), volitelné dvoufázové ověření

@@ -83,7 +83,7 @@ pub fn is_admin(state: &AppState, headers: &HeaderMap) -> bool {
             .admin_sessions
             .lock()
             .expect("admin sessions mutex je otrávený");
-        sessions.retain(|_, created| created.elapsed() < ADMIN_SESSION_TTL);
+        sessions.retain(|_, (created, _)| created.elapsed() < ADMIN_SESSION_TTL);
         if sessions.contains_key(&session) {
             return true;
         }
@@ -99,6 +99,39 @@ pub fn is_admin(state: &AppState, headers: &HeaderMap) -> bool {
 /// 401 odpověď admin API ve formátu originálu.
 pub fn admin_unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, "Invalid or Empty Key").into_response()
+}
+
+/// Kdo akci provedl, pro audit log: e-mail přihlášeného
+/// admina (session cookie), `x-admin-key` pro API klienty,
+/// jinak `unknown`. Nikdy samotný klíč ani token.
+pub fn admin_actor(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(session) = cookie_value(headers, ADMIN_SESSION_COOKIE) {
+        let mut sessions = state
+            .admin_sessions
+            .lock()
+            .expect("admin sessions mutex je otrávený");
+        sessions.retain(|_, (created, _)| created.elapsed() < ADMIN_SESSION_TTL);
+        if let Some((_, email)) = sessions.get(&session) {
+            return email.clone();
+        }
+    }
+    if let Some(key) = headers.get("x-admin-key").and_then(|v| v.to_str().ok())
+        && admin_key_matches(state, key)
+    {
+        return "x-admin-key".to_owned();
+    }
+    "unknown".to_owned()
+}
+
+/// Zápis do audit logu admin akcí (tabulka `AdminAuditLog`
+/// v `users.db`, zobrazení na `/dashboard/audit`). Best
+/// effort: selhání zápisu akci nezruší, jen se zaloguje.
+/// `detail` nesmí obsahovat citlivá data (hesla, kódy,
+/// secrety, tokeny).
+pub fn audit(state: &AppState, actor: &str, action: &str, detail: &str) {
+    if let Err(err) = state.db.insert_audit_log(actor, action, detail, now_secs()) {
+        tracing::error!(%err, action, "zápis do audit logu selhal");
+    }
 }
 
 fn render<T: Template>(template: T) -> Response {
@@ -155,6 +188,10 @@ struct LogsPage;
 #[template(path = "dashboard/security.html")]
 struct SecurityPage;
 
+#[derive(Template)]
+#[template(path = "dashboard/audit.html")]
+struct AuditPage;
+
 /// Stránka jen pro admina; bez admin účtu setup (první spuštění),
 /// bez přihlášení login.
 fn admin_page<T: Template>(state: &AppState, headers: &HeaderMap, page: T) -> Response {
@@ -188,6 +225,7 @@ page_handler!(backups, BackupsPage);
 page_handler!(config_page, ConfigPage);
 page_handler!(logs, LogsPage);
 page_handler!(security_page, SecurityPage);
+page_handler!(audit_page, AuditPage);
 
 // --- Přihlášení, setup a 2FA ---
 
@@ -211,13 +249,13 @@ fn session_cookie(token: &str) -> String {
     )
 }
 
-fn create_session(state: &AppState) -> String {
+fn create_session(state: &AppState, email: &str) -> String {
     let token = random_token();
     state
         .admin_sessions
         .lock()
         .expect("admin sessions mutex je otrávený")
-        .insert(token.clone(), Instant::now());
+        .insert(token.clone(), (Instant::now(), email.to_owned()));
     token
 }
 
@@ -331,8 +369,9 @@ async fn setup(
         match state.db.create_admin_account(&email, &hash, now_secs()) {
             Ok(true) => {
                 tracing::info!(email, "vytvořen admin účet dashboardu (setup)");
+                audit(&state, &email, "admin_setup", "vytvořen admin účet");
                 record_login_success(&state, &keys);
-                let token = create_session(&state);
+                let token = create_session(&state, &email);
                 (
                     StatusCode::OK,
                     [(header::SET_COOKIE, session_cookie(&token))],
@@ -397,7 +436,7 @@ async fn login(
                 .lock()
                 .expect("admin pending 2fa mutex je otrávený");
             pending_map.retain(|_, (_, created)| created.elapsed() < PENDING_2FA_TTL);
-            pending_map.insert(pending.clone(), (email, Instant::now()));
+            pending_map.insert(pending.clone(), (email.clone(), Instant::now()));
             return (
                 StatusCode::OK,
                 [(
@@ -412,7 +451,8 @@ async fn login(
                 .into_response();
         }
         record_login_success(&state, &keys);
-        let token = create_session(&state);
+        audit(&state, &email, "admin_login", "");
+        let token = create_session(&state, &email);
         (
             StatusCode::OK,
             [(header::SET_COOKIE, session_cookie(&token))],
@@ -507,7 +547,8 @@ async fn login_totp(
             .expect("admin pending 2fa mutex je otrávený")
             .remove(&pending);
         record_login_success(&state, &keys);
-        let token = create_session(&state);
+        audit(&state, &email, "admin_login", "s 2FA");
+        let token = create_session(&state, &email);
         let mut response_headers = HeaderMap::new();
         response_headers.append(
             header::SET_COOKIE,
@@ -530,6 +571,10 @@ async fn login_totp(
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let actor = admin_actor(&state, &headers);
+    if actor != "unknown" {
+        audit(&state, &actor, "admin_logout", "");
+    }
     if let Some(session) = cookie_value(&headers, ADMIN_SESSION_COOKIE) {
         state
             .admin_sessions
@@ -604,6 +649,7 @@ async fn security_password(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let parsed = parse_body(&body);
     let current = parsed.current_password.unwrap_or_default();
     let new = parsed.new_password.unwrap_or_default();
@@ -635,6 +681,7 @@ async fn security_password(
         match state.db.update_admin_password(&hash) {
             Ok(()) => {
                 tracing::info!(email = %account.email, "admin heslo změněno");
+                audit(&state, &actor, "admin_password_change", "");
                 json_response(StatusCode::OK, json!({ "ok": true }))
             }
             Err(err) => {
@@ -652,6 +699,7 @@ async fn security_totp_enable(State(state): State<AppState>, headers: HeaderMap)
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     blocking(move || {
         let account = match load_account(&state) {
             Ok(account) => account,
@@ -668,6 +716,7 @@ async fn security_totp_enable(State(state): State<AppState>, headers: HeaderMap)
             tracing::error!(%err, "uložení TOTP secretu selhalo");
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error");
         }
+        audit(&state, &actor, "admin_2fa_setup_started", "");
         let uri = admin_auth::totp_uri(&secret, &account.email).unwrap_or_default();
         let qr_svg = admin_auth::qr_svg(&uri).unwrap_or_default();
         json_response(
@@ -698,6 +747,7 @@ async fn security_totp_confirm(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let code = parse_body(&body).code.unwrap_or_default();
     blocking(move || {
         let account = match load_account(&state) {
@@ -718,6 +768,7 @@ async fn security_totp_confirm(
         match state.db.enable_admin_totp(&hashes_json) {
             Ok(()) => {
                 tracing::info!(email = %account.email, "2FA pro admin dashboard zapnuto");
+                audit(&state, &actor, "admin_2fa_enabled", "");
                 json_response(
                     StatusCode::OK,
                     json!({ "ok": true, "recovery_codes": codes }),
@@ -741,6 +792,7 @@ async fn security_totp_disable(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let parsed = parse_body(&body);
     let password = parsed.current_password.unwrap_or_default();
     let code = parsed.code.unwrap_or_default();
@@ -761,6 +813,7 @@ async fn security_totp_disable(
         match state.db.disable_admin_totp() {
             Ok(()) => {
                 tracing::info!(email = %account.email, "2FA pro admin dashboard vypnuto");
+                audit(&state, &actor, "admin_2fa_disabled", "");
                 json_response(StatusCode::OK, json!({ "ok": true }))
             }
             Err(err) => {
@@ -784,6 +837,7 @@ async fn security_recovery_regenerate(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let parsed = parse_body(&body);
     let password = parsed.current_password.unwrap_or_default();
     let code = parsed.code.unwrap_or_default();
@@ -802,6 +856,7 @@ async fn security_recovery_regenerate(
         match state.db.set_admin_recovery_codes(&hashes_json) {
             Ok(()) => {
                 tracing::info!(email = %account.email, "záložní kódy admina přegenerovány");
+                audit(&state, &actor, "admin_recovery_codes_regenerated", "");
                 json_response(
                     StatusCode::OK,
                     json!({ "ok": true, "recovery_codes": codes }),
@@ -811,6 +866,41 @@ async fn security_recovery_regenerate(
                 tracing::error!(%err, "uložení záložních kódů selhalo");
                 error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
             }
+        }
+    })
+    .await
+}
+
+/// GET /dashboard/api/audit?limit=200 – poslední záznamy
+/// audit logu admin akcí (nejnovější první), jen pro admina.
+async fn audit_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let limit: i64 = query
+        .get("limit")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200);
+    blocking(move || match state.db.list_audit_log(limit) {
+        Ok(entries) => json_response(
+            StatusCode::OK,
+            json!({
+                "data": entries.iter().map(|e| json!({
+                    "id": e.id,
+                    "actor": e.actor,
+                    "action": e.action,
+                    "detail": e.detail,
+                    "created_at": e.created_at,
+                })).collect::<Vec<_>>(),
+            }),
+        ),
+        Err(err) => {
+            tracing::error!(%err, "čtení audit logu selhalo");
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
         }
     })
     .await
@@ -839,10 +929,12 @@ pub fn router() -> Router<AppState> {
         .route("/config", get(config_page))
         .route("/logs", get(logs))
         .route("/security", get(security_page))
+        .route("/audit", get(audit_page))
         .route("/setup", post(setup))
         .route("/login", post(login))
         .route("/login/totp", post(login_totp))
         .route("/logout", post(logout))
+        .route("/api/audit", get(audit_list))
         .route("/api/security/status", get(security_status))
         .route("/api/security/password", post(security_password))
         .route("/api/security/totp/enable", post(security_totp_enable))

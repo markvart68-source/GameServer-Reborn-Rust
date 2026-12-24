@@ -134,6 +134,18 @@ pub struct Config {
     /// Kanál aktualizací: "stable" (jen stabilní) nebo
     /// "alpha" (včetně pre-release).
     pub update_channel: UpdateChannel,
+    /// Rate limit herního API: max. requestů za minutu z jedné
+    /// IP (0 = vypnuto). Výchozích 600/min je vysoko nad běžným
+    /// hraním; dashboard, DLC ani health se neomezují.
+    pub rate_limit_game_per_minute: u32,
+    /// Rate limit odesílání ověřovacích kódů e-mailem
+    /// (progreg/code + userdash sendCode): max. kódů za
+    /// 10 minut na jeden e-mail (0 = vypnuto).
+    pub rate_limit_code_email_per_10_minutes: u32,
+    /// Totéž na jednu IP (chrání před rozesíláním kódů na
+    /// mnoho adres; vyšší než e-mailový limit kvůli sdíleným
+    /// IP domácností/NAT). 0 = vypnuto.
+    pub rate_limit_code_ip_per_10_minutes: u32,
 }
 
 impl Default for Config {
@@ -177,6 +189,9 @@ impl Default for Config {
             metrics_require_admin: true,
             auto_update: AutoUpdateMode::Check,
             update_channel: UpdateChannel::Stable,
+            rate_limit_game_per_minute: 600,
+            rate_limit_code_email_per_10_minutes: 5,
+            rate_limit_code_ip_per_10_minutes: 20,
         }
     }
 }
@@ -336,6 +351,17 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_UPDATE_CHANNEL") {
             self.update_channel = parse_env("GSR_UPDATE_CHANNEL", &v)?;
         }
+        if let Ok(v) = std::env::var("GSR_RATE_LIMIT_GAME_PER_MINUTE") {
+            self.rate_limit_game_per_minute = parse_env("GSR_RATE_LIMIT_GAME_PER_MINUTE", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_RATE_LIMIT_CODE_EMAIL_PER_10_MINUTES") {
+            self.rate_limit_code_email_per_10_minutes =
+                parse_env("GSR_RATE_LIMIT_CODE_EMAIL_PER_10_MINUTES", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_RATE_LIMIT_CODE_IP_PER_10_MINUTES") {
+            self.rate_limit_code_ip_per_10_minutes =
+                parse_env("GSR_RATE_LIMIT_CODE_IP_PER_10_MINUTES", &v)?;
+        }
         Ok(())
     }
 }
@@ -364,6 +390,9 @@ mod tests {
         assert_eq!(c.starting_uid, 1_000_000_000_000);
         assert_eq!(c.starting_mid, "3042000000000000");
         assert_eq!(c.backup_interval_ms, 21_600_000);
+        assert_eq!(c.rate_limit_game_per_minute, 600);
+        assert_eq!(c.rate_limit_code_email_per_10_minutes, 5);
+        assert_eq!(c.rate_limit_code_ip_per_10_minutes, 20);
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 

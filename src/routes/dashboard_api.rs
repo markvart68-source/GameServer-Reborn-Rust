@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::common::{blocking, now_ms, now_secs};
-use super::dashboard::{admin_unauthorized, cookie_value, is_admin};
+use super::dashboard::{admin_actor, admin_unauthorized, audit, cookie_value, is_admin};
 use crate::app::AppState;
 use crate::config::Config;
 use crate::db::UserRecord;
@@ -161,7 +161,9 @@ async fn general_start(State(state): State<AppState>, headers: HeaderMap) -> Res
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     state.running.store(true, Ordering::Relaxed);
+    audit(&state, &actor, "server_start", "");
     tracing::info!("server zapnut z admin dashboardu");
     (StatusCode::OK, "Started Server").into_response()
 }
@@ -170,7 +172,9 @@ async fn general_stop(State(state): State<AppState>, headers: HeaderMap) -> Resp
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     state.running.store(false, Ordering::Relaxed);
+    audit(&state, &actor, "server_stop", "");
     tracing::info!("server vypnut z admin dashboardu (dashboard zůstává dostupný)");
     (StatusCode::OK, "Stopped Server").into_response()
 }
@@ -205,6 +209,7 @@ async fn event_set(State(state): State<AppState>, headers: HeaderMap, body: Byte
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let body = json_body(&body);
     let mut ts = i64_field(&body, "timestamp").unwrap_or(0);
     if ts > 0 && ts < 100_000_000_000 {
@@ -212,6 +217,7 @@ async fn event_set(State(state): State<AppState>, headers: HeaderMap, body: Byte
     }
     state.lobby_time.store(ts, Ordering::Relaxed);
     tracing::info!(lobby_time = ts, "lobbyTime nastaven z dashboardu");
+    audit(&state, &actor, "event_set", &format!("lobbyTime={ts}"));
     axum::Json(json!({
         "lobbyTime": ts,
         "eventName": event_name_for(ts),
@@ -273,6 +279,7 @@ async fn users_update(State(state): State<AppState>, headers: HeaderMap, body: B
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let body = json_body(&body);
     let (Some(mayhem_id), Some(field)) = (str_field(&body, "mayhemId"), str_field(&body, "field"))
     else {
@@ -293,7 +300,16 @@ async fn users_update(State(state): State<AppState>, headers: HeaderMap, body: B
         .unwrap_or_default();
     blocking(
         move || match state.db.update_user_field(&mayhem_id, &field, &new_value) {
-            Ok(_) => StatusCode::OK.into_response(),
+            Ok(_) => {
+                // Detail bez nové hodnoty (může být e-mail hráče).
+                audit(
+                    &state,
+                    &actor,
+                    "user_update",
+                    &format!("mayhemId={mayhem_id} field={field}"),
+                );
+                StatusCode::OK.into_response()
+            }
             Err(err) => {
                 let message = err.to_string();
                 if message.contains("neplatné pole") {
@@ -312,6 +328,7 @@ async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: B
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let body = json_body(&body);
     let Some(mayhem_id) = str_field(&body, "mayhemId").filter(|id| safe_mayhem_id(id)) else {
         return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
@@ -336,6 +353,12 @@ async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: B
         {
             tracing::warn!(%err, ?dir, "smazání dat uživatele selhalo");
         }
+        audit(
+            &state,
+            &actor,
+            "user_delete",
+            &format!("mayhemId={mayhem_id}"),
+        );
         (StatusCode::OK, "Deleted user").into_response()
     })
     .await
@@ -379,6 +402,7 @@ async fn savefiles_set_donuts(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let body = json_body(&body);
     let Some(mayhem_id) = str_field(&body, "mayhemId") else {
         return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
@@ -410,7 +434,15 @@ async fn savefiles_set_donuts(
         donuts_state.total_awarded = amount;
         donuts_state.updated_at = now_ms();
         match crate::currency_store::save(&mayhem_id, &path, &donuts_state) {
-            Ok(()) => (StatusCode::OK, "Donuts updated").into_response(),
+            Ok(()) => {
+                audit(
+                    &state,
+                    &actor,
+                    "user_set_donuts",
+                    &format!("mayhemId={mayhem_id} donuts={amount}"),
+                );
+                (StatusCode::OK, "Donuts updated").into_response()
+            }
             Err(err) => {
                 tracing::error!(%err, "zápis měny selhal");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
@@ -525,6 +557,7 @@ async fn savefiles_upload(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let (fields, town) = match read_town_upload(multipart).await {
         Ok(result) => result,
         Err(response) => return response,
@@ -546,7 +579,15 @@ async fn savefiles_upload(
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
         };
         match write_town_file(&path, &bytes) {
-            Ok(()) => (StatusCode::OK, "Town uploaded").into_response(),
+            Ok(()) => {
+                audit(
+                    &state,
+                    &actor,
+                    "savefile_upload",
+                    &format!("mayhemId={mayhem_id}"),
+                );
+                (StatusCode::OK, "Town uploaded").into_response()
+            }
             Err(response) => response,
         }
     })
@@ -567,6 +608,7 @@ async fn savefiles_export(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let Some(mayhem_id) = query.mayhem_id else {
         return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
     };
@@ -578,7 +620,15 @@ async fn savefiles_export(
             }
         };
         match user.land_save_path.as_deref().filter(|p| !p.is_empty()) {
-            Some(path) => export_town_file(Path::new(path)),
+            Some(path) => {
+                audit(
+                    &state,
+                    &actor,
+                    "savefile_export",
+                    &format!("mayhemId={mayhem_id}"),
+                );
+                export_town_file(Path::new(path))
+            }
             None => (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response(),
         }
     })
@@ -593,6 +643,7 @@ async fn savefiles_delete(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let Some(mayhem_id) = query.mayhem_id.filter(|id| safe_mayhem_id(id)) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response();
     };
@@ -602,7 +653,15 @@ async fn savefiles_delete(
             return (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response();
         }
         match std::fs::remove_dir_all(&dir) {
-            Ok(()) => (StatusCode::OK, "Deleted town").into_response(),
+            Ok(()) => {
+                audit(
+                    &state,
+                    &actor,
+                    "savefile_delete",
+                    &format!("mayhemId={mayhem_id}"),
+                );
+                (StatusCode::OK, "Deleted town").into_response()
+            }
             Err(err) => {
                 tracing::error!(%err, "smazání města selhalo");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
@@ -725,12 +784,14 @@ async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Respon
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     blocking(move || {
-        let audit = format!("[{}] Logs cleared by admin\n", now_secs());
-        if let Err(err) = std::fs::write(log_file(), &audit) {
+        let audit_line = format!("[{}] Logs cleared by admin\n", now_secs());
+        if let Err(err) = std::fs::write(log_file(), &audit_line) {
             tracing::error!(%err, "vyčištění logu selhalo");
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
         }
+        audit(&state, &actor, "logs_clear", "");
         axum::Json(json!({
             "message": "Cleared logs",
             "stdoutIsTTY": false,
@@ -768,6 +829,7 @@ async fn config_update(State(state): State<AppState>, headers: HeaderMap, body: 
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let updates = json_body(&body);
     blocking(move || {
         // Základ je aktuální soubor (ne env overrides), aby se
@@ -780,6 +842,9 @@ async fn config_update(State(state): State<AppState>, headers: HeaderMap, body: 
         let (Some(target), Some(source)) = (merged.as_object_mut(), updates.as_object()) else {
             return (StatusCode::BAD_REQUEST, "Invalid config").into_response();
         };
+        // Jen názvy změněných klíčů pro audit log, nikdy hodnoty
+        // (mohou to být tajemství).
+        let mut changed_keys: Vec<String> = Vec::new();
         for (key, value) in source {
             if !target.contains_key(key) {
                 continue;
@@ -789,8 +854,10 @@ async fn config_update(State(state): State<AppState>, headers: HeaderMap, body: 
             {
                 continue;
             }
+            changed_keys.push(key.clone());
             target.insert(key.clone(), value.clone());
         }
+        changed_keys.sort();
         let config: Config = match serde_json::from_value(merged) {
             Ok(config) => config,
             Err(err) => {
@@ -801,6 +868,12 @@ async fn config_update(State(state): State<AppState>, headers: HeaderMap, body: 
         match config.save(&state.config_path) {
             Ok(()) => {
                 tracing::info!("konfigurace upravena z dashboardu (platí po restartu)");
+                audit(
+                    &state,
+                    &actor,
+                    "config_update",
+                    &format!("keys={}", changed_keys.join(",")),
+                );
                 (StatusCode::OK, "Updated config").into_response()
             }
             Err(err) => {
@@ -816,6 +889,7 @@ async fn config_restart(State(state): State<AppState>, headers: HeaderMap) -> Re
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(err) => {
@@ -824,6 +898,7 @@ async fn config_restart(State(state): State<AppState>, headers: HeaderMap) -> Re
         }
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    audit(&state, &actor, "server_restart", "");
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         tracing::info!("restartuji server z dashboardu");
@@ -850,6 +925,8 @@ async fn update_check(State(state): State<AppState>, headers: HeaderMap) -> Resp
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
+    audit(&state, &actor, "update_check", "");
     tokio::spawn(async move {
         crate::updater::check(&state, false).await;
     });
@@ -865,6 +942,8 @@ async fn update_apply(State(state): State<AppState>, headers: HeaderMap) -> Resp
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
+    audit(&state, &actor, "update_apply", "");
     tokio::spawn(async move {
         crate::updater::install_latest(&state).await;
     });
@@ -1232,6 +1311,7 @@ async fn backups_create(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let reason = str_field(&json_body(&body), "reason").unwrap_or_else(|| "manual".to_owned());
     blocking(move || {
         // WAL checkpoint, aby users.db v archivu byla konzistentní.
@@ -1239,12 +1319,20 @@ async fn backups_create(
             tracing::warn!(%err, "WAL checkpoint před zálohou selhal");
         }
         match state.backups.create_backup(&reason) {
-            Ok(backup) => axum::Json(json!({
-                "success": true,
-                "message": "Backup created successfully",
-                "backup": backup,
-            }))
-            .into_response(),
+            Ok(backup) => {
+                audit(
+                    &state,
+                    &actor,
+                    "backup_create",
+                    &format!("name={} reason={reason}", backup.name),
+                );
+                axum::Json(json!({
+                    "success": true,
+                    "message": "Backup created successfully",
+                    "backup": backup,
+                }))
+                .into_response()
+            }
             Err(err) => {
                 tracing::error!(%err, "vytvoření zálohy selhalo");
                 (
@@ -1266,6 +1354,7 @@ async fn backups_delete(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let Some(name) = str_field(&json_body(&body), "backupName") else {
         return (
             StatusCode::BAD_REQUEST,
@@ -1274,11 +1363,14 @@ async fn backups_delete(
             .into_response();
     };
     blocking(move || match state.backups.delete_backup(&name) {
-        Ok(true) => axum::Json(json!({
-            "success": true,
-            "message": format!("Backup {name} deleted"),
-        }))
-        .into_response(),
+        Ok(true) => {
+            audit(&state, &actor, "backup_delete", &format!("name={name}"));
+            axum::Json(json!({
+                "success": true,
+                "message": format!("Backup {name} deleted"),
+            }))
+            .into_response()
+        }
         Ok(false) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             axum::Json(json!({"error": "Failed to delete backup"})),
@@ -1304,6 +1396,7 @@ async fn backups_restore(
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
+    let actor = admin_actor(&state, &headers);
     let Some(name) = str_field(&json_body(&body), "backupName") else {
         return (
             StatusCode::BAD_REQUEST,
@@ -1311,6 +1404,8 @@ async fn backups_restore(
         )
             .into_response();
     };
+    let audit_state = state.clone();
+    let audit_name = name.clone();
     // Write zámek: ostatní požadavky mezitím čekají v middleware,
     // takže nikdo nepíše do dat ani databáze během výměny.
     let _guard = state.maintenance.write().await;
@@ -1325,11 +1420,21 @@ async fn backups_restore(
     })
     .await;
     match result {
-        Ok(Ok(())) => axum::Json(json!({
-            "success": true,
-            "message": "Restore completed successfully",
-        }))
-        .into_response(),
+        Ok(Ok(())) => {
+            // Audit až po obnově, aby záznam skončil v obnovené
+            // databázi (jinak by ho restore přepsal).
+            audit(
+                &audit_state,
+                &actor,
+                "backup_restore",
+                &format!("name={audit_name}"),
+            );
+            axum::Json(json!({
+                "success": true,
+                "message": "Restore completed successfully",
+            }))
+            .into_response()
+        }
         Ok(Err(err)) => {
             tracing::error!(%err, "obnova zálohy selhala");
             (

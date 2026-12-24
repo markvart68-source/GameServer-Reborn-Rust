@@ -1,0 +1,40 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<p>Poslední významné admin akce (kdo, co, kdy). Záznamy nikdy
+neobsahují hesla, kódy ani secrety. Drží se posledních 10 000 záznamů.</p>
+<div class="dash-row">
+  <button onclick="loadAudit()">Obnovit</button>
+  <span class="dash-msg" id="msg"></span>
+</div>
+<table class="dash-table">
+  <thead><tr><th>Kdy</th><th>Kdo</th><th>Akce</th><th>Detail</th></tr></thead>
+  <tbody id="audit-rows"><tr><td colspan="4">Načítám…</td></tr></tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script>
+async function loadAudit(){
+  const r = await api('/dashboard/api/audit?limit=200');
+  const tbody = document.getElementById('audit-rows');
+  if (!r.ok) {
+    document.getElementById('msg').textContent = r.text;
+    tbody.innerHTML = '';
+    return;
+  }
+  document.getElementById('msg').textContent = '';
+  if (!r.data.data.length) {
+    tbody.innerHTML = '<tr><td colspan="4">Zatím žádné záznamy.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = r.data.data.map(e =>
+    '<tr><td>' + esc(new Date(e.created_at * 1000).toLocaleString()) + '</td>' +
+    '<td>' + esc(e.actor) + '</td>' +
+    '<td>' + esc(e.action) + '</td>' +
+    '<td>' + esc(e.detail) + '</td></tr>'
+  ).join('');
+}
+loadAudit();
+</script>
+{% endblock %}

@@ -1046,6 +1046,72 @@ impl Database {
     pub fn delete_admin_account(&self) -> Result<usize, DbError> {
         Ok(self.lock().execute("DELETE FROM AdminAccount", [])?)
     }
+
+    // --- Audit log admin akcí ---
+
+    /// Zapíše záznam do audit logu: kdo (`actor` – e-mail
+    /// admina, nebo `x-admin-key`), co (`action`), kdy
+    /// (`created_at`, unix sekundy) a detail bez citlivých
+    /// dat (nikdy hesla, kódy ani secrety – hlídají volající).
+    /// Drží se posledních [`AUDIT_LOG_KEEP`] záznamů, aby
+    /// tabulka nerostla donekonečna.
+    pub fn insert_audit_log(
+        &self,
+        actor: &str,
+        action: &str,
+        detail: &str,
+        created_at: i64,
+    ) -> Result<(), DbError> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO AdminAuditLog (actor, action, detail, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![actor, action, detail, created_at],
+        )?;
+        conn.execute(
+            "DELETE FROM AdminAuditLog
+             WHERE id NOT IN (
+                 SELECT id FROM AdminAuditLog ORDER BY id DESC LIMIT ?1
+             )",
+            params![AUDIT_LOG_KEEP],
+        )?;
+        Ok(())
+    }
+
+    /// Posledních `limit` záznamů audit logu, nejnovější první.
+    pub fn list_audit_log(&self, limit: i64) -> Result<Vec<AuditEntry>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, actor, action, detail, created_at
+             FROM AdminAuditLog ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit.clamp(1, 1000)], |row| {
+            Ok(AuditEntry {
+                id: row.get(0)?,
+                actor: row.get(1)?,
+                action: row.get(2)?,
+                detail: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+/// Kolik záznamů audit logu se drží (starší se při zápisu mažou).
+pub const AUDIT_LOG_KEEP: i64 = 10_000;
+
+/// Řádek tabulky AdminAuditLog – jedna významná admin akce.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditEntry {
+    pub id: i64,
+    /// E-mail admina, nebo `x-admin-key` pro API klienty.
+    pub actor: String,
+    pub action: String,
+    /// Detail bez citlivých dat (nikdy hesla/kódy/secrety).
+    pub detail: String,
+    /// Unix sekundy.
+    pub created_at: i64,
 }
 
 /// Řádek tabulky AdminAccount – přihlášení do admin dashboardu.
@@ -1148,6 +1214,15 @@ CREATE TABLE IF NOT EXISTS AdminAccount (
     recovery_codes_hashes TEXT,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS AdminAuditLog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_log_created
+    ON AdminAuditLog(created_at DESC, id DESC);
 ";
 
 #[cfg(test)]
@@ -1174,6 +1249,28 @@ mod tests {
             Some(user)
         );
         assert_eq!(db.user_by_mayhem_id("neexistuje").unwrap(), None);
+    }
+
+    #[test]
+    fn audit_log_roundtrip_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.list_audit_log(10).unwrap().is_empty());
+        db.insert_audit_log("admin@example.com", "login", "", 1_700_000_000)
+            .unwrap();
+        db.insert_audit_log(
+            "x-admin-key",
+            "backup_create",
+            "backup-1.zip",
+            1_700_000_060,
+        )
+        .unwrap();
+        let entries = db.list_audit_log(10).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].action, "backup_create");
+        assert_eq!(entries[0].actor, "x-admin-key");
+        assert_eq!(entries[0].detail, "backup-1.zip");
+        assert_eq!(entries[1].action, "login");
+        assert_eq!(db.list_audit_log(1).unwrap().len(), 1);
     }
 
     #[test]

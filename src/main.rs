@@ -83,10 +83,15 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("nelze naslouchat na {addr}"))?;
     tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "server naslouchá");
 
-    axum::serve(listener, tower::make::Shared::new(service(state)))
-        .with_graceful_shutdown(shutdown_signal(shutdown_rx))
-        .await
-        .context("HTTP server skončil chybou")?;
+    // ConnectInfo: skutečná IP klienta pro rate limiting
+    // (za proxy se bere x-forwarded-for, viz rate_limit).
+    axum::serve(
+        listener,
+        axum::ServiceExt::into_make_service_with_connect_info::<SocketAddr>(service(state)),
+    )
+    .with_graceful_shutdown(shutdown_signal(shutdown_rx))
+    .await
+    .context("HTTP server skončil chybou")?;
     tracing::info!("server ukončen");
 
     // Restart po automatické aktualizaci: spusť novou binárku
