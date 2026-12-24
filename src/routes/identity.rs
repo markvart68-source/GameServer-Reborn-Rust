@@ -333,38 +333,7 @@ async fn progreg_code(State(state): State<AppState>, headers: HeaderMap, body: B
 }
 
 pub(crate) async fn send_code_via_tsto(state: &AppState, email: &str) {
-    let client = reqwest::Client::new();
-    let result = client
-        .post("https://api.tsto.app/api/auth/sendCode")
-        .query(&[
-            ("apikey", state.config.tsto_api_key.as_str()),
-            ("emailAddress", email),
-            ("teamName", state.config.tsto_api_team.as_str()),
-        ])
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await;
-    match result {
-        Ok(response) => match response.json::<Value>().await {
-            Ok(data) => {
-                if let Some(code) = data.get("code").and_then(|c| {
-                    c.as_i64()
-                        .or_else(|| c.as_str().and_then(|s| s.parse().ok()))
-                }) {
-                    let db = state.db.clone();
-                    let email = email.to_owned();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        if let Err(err) = db.update_cred_by_email(&email, code) {
-                            tracing::error!(%err, "uložení ověřovacího kódu selhalo");
-                        }
-                    })
-                    .await;
-                }
-            }
-            Err(err) => tracing::error!(%err, "TSTO API vrátila neplatnou odpověď"),
-        },
-        Err(err) => tracing::error!(%err, "volání TSTO API selhalo"),
-    }
+    crate::tsto::send_code(state, email).await;
 }
 
 pub(crate) async fn send_code_via_smtp(state: &AppState, email: &str) {

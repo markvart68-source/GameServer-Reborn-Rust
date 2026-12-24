@@ -174,6 +174,18 @@ pub fn authenticate(
     if user.user_access_token.as_deref() != Some(token.as_str()) {
         return Err(if typo { bad_token_typo() } else { bad_token() });
     }
+    // Tvrdý ban: ani s dříve vydaným tokenem nesmí banovaný
+    // hráč volat herní API (connect login odmítá zvlášť).
+    if let Ok(access) = state.db.player_access(mayhem_id)
+        && access.banned
+    {
+        return Err(xml_error(
+            StatusCode::FORBIDDEN,
+            403,
+            "FORBIDDEN",
+            "Account banned",
+        ));
+    }
     Ok(user)
 }
 

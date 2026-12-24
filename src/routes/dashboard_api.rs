@@ -32,6 +32,53 @@ use crate::app::AppState;
 use crate::config::Config;
 use crate::db::UserRecord;
 
+/// POST /dashboard/api/tsto/handshake – ověří TSTO API klíč
+/// přes GET https://tsto.app/api/handshake (jen admin, na
+/// vyžádání; výsledek se 5 minut cachuje).
+async fn tsto_handshake(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    if !state.config.use_tsto_api {
+        return axum::Json(json!({"enabled": false, "valid": false,
+            "message": "TSTO API není zapnuté (use_tsto_api = false)."}))
+        .into_response();
+    }
+    if state.config.tsto_api_key.trim().is_empty() {
+        return axum::Json(json!({"enabled": true, "valid": false,
+            "message": "Chybí tsto_api_key v config.toml."}))
+        .into_response();
+    }
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some((at, valid)) = *guard
+        && at.elapsed() < std::time::Duration::from_secs(300)
+    {
+        return axum::Json(json!({"enabled": true, "valid": valid, "cached": true,
+            "message": if valid { "TSTO API klíč je platný." } else { "TSTO API klíč není platný." }})).into_response();
+    }
+    match crate::tsto::handshake(&state.config.tsto_api_key).await {
+        Ok(valid) => {
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some((Instant::now(), valid));
+            }
+            audit(
+                &state,
+                &admin_actor(&state, &headers),
+                "tsto_handshake",
+                if valid { "valid" } else { "invalid" },
+            );
+            axum::Json(json!({"enabled": true, "valid": valid, "cached": false,
+                "message": if valid { "TSTO API klíč je platný." } else { "TSTO API klíč není platný." }})).into_response()
+        }
+        Err(err) => axum::Json(json!({"enabled": true, "valid": false,
+            "message": format!("Ověření klíče selhalo: {err}")}))
+        .into_response(),
+    }
+}
+
 fn json_body(body: &Bytes) -> Value {
     serde_json::from_slice(body).unwrap_or_else(|_| json!({}))
 }
@@ -349,7 +396,15 @@ async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: B
     let Some(mayhem_id) = str_field(&body, "mayhemId").filter(|id| safe_mayhem_id(id)) else {
         return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
     };
-    blocking(move || {
+    let wipe_email = state
+        .db
+        .user_by_mayhem_id(&mayhem_id)
+        .ok()
+        .flatten()
+        .and_then(|u| u.user_email)
+        .filter(|e| !e.trim().is_empty());
+    let wipe_state = state.clone();
+    let response = blocking(move || {
         let exists = state
             .db
             .user_by_mayhem_id(&mayhem_id)
@@ -377,7 +432,15 @@ async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: B
         );
         (StatusCode::OK, "Deleted user").into_response()
     })
-    .await
+    .await;
+    if response.status() == StatusCode::OK
+        && let Some(email) = wipe_email
+    {
+        tokio::spawn(async move {
+            crate::tsto::wipe_notice(&wipe_state, &email, "admin").await;
+        });
+    }
+    response
 }
 
 // --- Ban / whitelist, hromadné akce, přehled přihlášení ---
@@ -1904,6 +1967,7 @@ pub fn router() -> Router<AppState> {
         .route("/config/get", get(config_get))
         .route("/config/update", post(config_update))
         .route("/config/restart", post(config_restart))
+        .route("/tsto/handshake", post(tsto_handshake))
         .route("/update/status", get(update_status))
         .route("/update/check", post(update_check))
         .route("/update/apply", post(update_apply))

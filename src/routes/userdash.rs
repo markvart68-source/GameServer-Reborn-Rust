@@ -310,7 +310,11 @@ async fn change_email(State(state): State<AppState>, headers: HeaderMap, body: B
 }
 
 async fn delete_account(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    blocking(move || {
+    let wipe_email = user_from_cookie(&state, &headers)
+        .and_then(|u| u.user_email)
+        .filter(|e| !e.trim().is_empty());
+    let wipe_state = state.clone();
+    let response = blocking(move || {
         let Some(user) = user_from_cookie(&state, &headers) else {
             return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
         };
@@ -341,7 +345,15 @@ async fn delete_account(State(state): State<AppState>, headers: HeaderMap) -> Re
         )
             .into_response()
     })
-    .await
+    .await;
+    if response.status() == StatusCode::OK
+        && let Some(email) = wipe_email
+    {
+        tokio::spawn(async move {
+            crate::tsto::wipe_notice(&wipe_state, &email, "player").await;
+        });
+    }
+    response
 }
 
 async fn upload_town(

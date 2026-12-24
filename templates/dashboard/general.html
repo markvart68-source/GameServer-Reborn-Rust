@@ -42,6 +42,10 @@
   </div></div>
 </div>
 <div class="dash-row">
+  <button onclick="checkTsto()">Ověřit TSTO klíč</button>
+  <span class="dash-msg" id="tsto-msg"></span>
+</div>
+<div class="dash-row">
   <button onclick="checkUpdates()">Zkontrolovat aktualizace</button>
   <button id="apply-btn" onclick="applyUpdate()" disabled>Aktualizovat nyní</button>
   <span class="dash-msg" id="update-msg"></span>
@@ -76,6 +80,10 @@ async function loadUpdate(){
   else if (avail) note = 'Nová verze je k dispozici.';
   else if (r.data.last_check_unix) note = 'Server je aktuální.';
   document.getElementById('update-msg').textContent = note;
+}
+async function checkTsto(){
+  const r = await api('/dashboard/api/tsto/handshake', {method:'POST', body:'{}'});
+  document.getElementById('tsto-msg').textContent = r.ok ? r.data.message : r.text;
 }
 async function checkUpdates(){
   await api('/dashboard/api/update/check', {method:'POST', body:'{}'});

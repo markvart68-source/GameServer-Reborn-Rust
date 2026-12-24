@@ -106,6 +106,9 @@ pub struct Config {
     pub use_tsto_api: bool,
     pub tsto_api_key: String,
     pub tsto_api_team: String,
+    /// Při smazání hráčského účtu poslat přes TSTO API
+    /// wipeNotice e-mail (jen když je use_tsto_api zapnuté).
+    pub tsto_wipe_notice_enabled: bool,
     pub use_smtp: bool,
     pub smtp_host: String,
     pub smtp_port: u16,
@@ -185,6 +188,7 @@ impl Default for Config {
             use_tsto_api: false,
             tsto_api_key: String::new(),
             tsto_api_team: String::new(),
+            tsto_wipe_notice_enabled: true,
             use_smtp: false,
             smtp_host: "mail.example.com".to_owned(),
             smtp_port: 465,
@@ -382,6 +386,9 @@ impl Config {
         }
         if let Ok(v) = std::env::var("GSR_SERVER_NAME") {
             self.server_name = v;
+        }
+        if let Ok(v) = std::env::var("GSR_TSTO_WIPE_NOTICE_ENABLED") {
+            self.tsto_wipe_notice_enabled = parse_env("GSR_TSTO_WIPE_NOTICE_ENABLED", &v)?;
         }
         if let Ok(v) = std::env::var("GSR_WHITELIST_ENABLED") {
             self.whitelist_enabled = parse_env("GSR_WHITELIST_ENABLED", &v)?;

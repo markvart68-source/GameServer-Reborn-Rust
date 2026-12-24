@@ -28,4 +28,5 @@ pub mod proto;
 pub mod rate_limit;
 pub mod routes;
 pub mod session;
+pub mod tsto;
 pub mod updater;

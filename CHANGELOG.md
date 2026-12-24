@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- TSTO integrace ověřena proti dokumentaci tsto.app: sendCode
+  posílá i parametr `username`, endpoint je `https://tsto.app`
+  (dřív `api.tsto.app`), API klíč se nikdy neloguje. Nově
+  tlačítko „Ověřit TSTO klíč“ v dashboardu (handshake, jen
+  admin, cache 5 min) a wipeNotice e-mail při smazání účtu
+  (`tsto_wipe_notice_enabled`, výchozí zapnuto s TSTO API,
+  best-effort). Tvrdý ban: banovaný hráč nesmí volat ani
+  herní API s dříve vydaným tokenem (403).
+
 - Hromadné admin akce (dashboard **Hromadné akce**
   `/dashboard/bulk`, API `/dashboard/api/bulk/donuts`
   a `/dashboard/api/bulk/reset-timers`, jen admin, audit log):

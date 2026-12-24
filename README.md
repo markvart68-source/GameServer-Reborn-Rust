@@ -181,8 +181,13 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   z hlaviček `nucleus_token` / `mh_auth_params` proti DB jako
   originál (JWT se na nich nekontroluje).
 - Ověřovací kód z `progreg/code` se odesílá přes TSTO API
-  (`use_tsto_api`, reqwest) nebo SMTP (`use_smtp`, lettre);
-  bez obojího endpoint jen validuje jako originál. Cred se při
+  (`use_tsto_api`, reqwest, `POST https://tsto.app/api/auth/sendCode`
+  dle dokumentace tsto.app; kód z odpovědi se ukládá a ověřuje
+  lokálně) nebo SMTP (`use_smtp`, lettre); bez obojího endpoint
+  jen validuje jako originál. Platnost TSTO klíče jde ověřit
+  tlačítkem „Ověřit TSTO klíč“ v dashboardu (handshake) a při
+  smazání účtu se posílá wipeNotice e-mail
+  (`tsto_wipe_notice_enabled`). Cred se při
   EA loginu porovnává textově (originál striktně číslo vs řetězec,
   takže kód ze SMTP nikdy neseděl).
 - Geo/age hodnoty identity proxy jsou v konfiguraci
