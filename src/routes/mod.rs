@@ -98,6 +98,9 @@ pub fn router(config: &crate::config::Config) -> Router<AppState> {
 
 /// GET /mh/games/lobby/time – herní čas (event) jako XML.
 async fn lobby_time(State(state): State<AppState>) -> Response {
+    // Pojistka plánovače: naplánovaný event se zapne/vypne
+    // podle času i bez zásahu admina (kontrola max. 1×/10 s).
+    crate::event_schedule::reconcile_throttled(&state);
     let lobby = state.lobby_time.load(Ordering::Relaxed);
     let timestamp = if lobby == 0 { common::now_ms() } else { lobby };
     (

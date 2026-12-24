@@ -102,7 +102,8 @@ Server standardně naslouchá na portu 4242:
   hlavička `x-admin-key`; `metrics_require_admin = false` vrací
   veřejné chování originálu)
 - Admin dashboard na `/dashboard` (general, event, users, players,
-  savefiles, backups, config, logs, zabezpečení) a jeho JSON API pod
+  savefiles, backups, config, logs, zabezpečení, audit log,
+  hromadné akce, přihlášení, statistiky) a jeho JSON API pod
   `/dashboard/api/...`; přihlášení e-mailem a heslem, volitelně
   s dvoufázovým ověřením (TOTP)
 - User dashboard na `/userdash` (registrace a přihlášení e-mailem
@@ -301,7 +302,8 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   aktualizace, uživatelské akce (úprava, mazání, donuty,
   reset timerů, upload/export/mazání savefile), hromadné
   akce (donuty, reset timerů), ban/odbanování a whitelist
-  hráčů, vyčištění logů a změny eventu. Drží se posledních 10 000 záznamů.
+  hráčů, vyčištění logů, změny eventu a plánování eventů
+  (včetně automatického zapnutí/vypnutí plánem, actor `system`). Drží se posledních 10 000 záznamů.
   Zobrazení: sekce **Audit log** v dashboardu
   (`/dashboard/audit`), API `GET /dashboard/api/audit?limit=200`
   (jen pro admina).
@@ -379,6 +381,38 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   aby přehled nezaplavily opakované dotazy klienta). Bez
   tokenů a hesel, drží se posledních 10 000 záznamů
   (tabulka `PlayerLogins`).
+
+### Plánování eventů a statistiky
+
+- **Plánování eventů od–do** v sekci **Event** admin dashboardu
+  (`/dashboard/event`): vybere se event a okno začátek–konec
+  (místní čas prohlížeče, volitelný název plánu). Plán se uloží
+  do tabulky `EventSchedule` v `users.db`, takže přežije restart;
+  server každých 30 s (a při dotazu hry na lobby/time) kontroluje
+  okna a v okně automaticky zapne naplánovaný herní čas, po
+  skončení obnoví ručně nastavený čas. Aktivní plán má přednost
+  před ručním nastavením – ruční čas se nemaže, jen se použije
+  až po skončení plánu (dashboard to u ručního nastavení hlásí).
+  Při překrývání plánů vyhrává ten s nejpozdějším začátkem.
+  Plán jde vypnout/zapnout i smazat; vypnutí nebo smazání
+  aktivního plánu hned obnoví ruční čas. API (jen admin):
+  `GET|POST /dashboard/api/event/schedules`,
+  `POST /dashboard/api/event/schedules/delete` a
+  `POST /dashboard/api/event/schedules/toggle`; ruční
+  `event/set` a `event/get` navíc vrací `manualLobbyTime`,
+  `activeScheduleId` a `overridden`. Vytvoření/přepnutí/smazání
+  i automatické zapnutí/vypnutí se zapisuje do audit logu.
+- **Statistiky** v sekci **Statistiky** admin dashboardu
+  (`/dashboard/stats?days=14` nebo `?days=30`): denní aktivní
+  hráči (různí hráči s úspěšným přihlášením do hry, z tabulky
+  `PlayerLogins`) a nové účty (datum vzniku účtu
+  `UserData.CreatedAt`, zaznamenává se při vytvoření účtu)
+  jako jednoduché SVG sloupcové grafy generované na serveru
+  (bez JS knihoven), plus souhrny (připojení hráči, aktivní
+  hráči za období, nové účty, účtů celkem). Dny jsou v UTC.
+  Starší účty bez data vzniku se do nových účtů nepočítají
+  a stránka jejich počet poznamená. Stejná data vrací API
+  `GET /dashboard/api/stats?days=14|30` (jen admin).
 
 ## Provoz (Fáze 5)
 

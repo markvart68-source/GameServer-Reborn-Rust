@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use askama::Template;
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -213,6 +213,21 @@ struct BulkPage;
 #[derive(Template)]
 #[template(path = "dashboard/logins.html")]
 struct LoginsPage;
+
+/// Stránka statistik: SVG grafy se generují na serveru
+/// (viz [`crate::stats`]), bez JS knihoven.
+#[derive(Template)]
+#[template(path = "dashboard/stats.html")]
+struct StatsPage {
+    days: i64,
+    active_svg: String,
+    new_svg: String,
+    distinct_active: i64,
+    new_total: i64,
+    total_users: i64,
+    unknown_created: i64,
+    online: usize,
+}
 
 /// Stránka jen pro admina; bez admin účtu setup (první spuštění),
 /// bez přihlášení login.
@@ -482,6 +497,50 @@ async fn general(State(state): State<AppState>, headers: HeaderMap) -> Response 
         checklist,
         checklist_all_done,
     })
+}
+
+#[derive(Deserialize)]
+struct StatsPageQuery {
+    days: Option<i64>,
+}
+
+/// Stránka statistik (`/dashboard/stats?days=14|30`): denní
+/// aktivní hráči a nové účty jako serverové SVG grafy.
+async fn stats_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<StatsPageQuery>,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return unauthenticated_page(&state);
+    }
+    let days = if query.days == Some(30) { 30 } else { 14 };
+    match state.db.daily_stats(days, now_secs()) {
+        Ok(stats) => render(StatsPage {
+            days,
+            active_svg: crate::stats::bar_chart_svg(
+                &stats.series,
+                |day| day.active_players,
+                "#0098ED",
+                "aktivních hráčů",
+            ),
+            new_svg: crate::stats::bar_chart_svg(
+                &stats.series,
+                |day| day.new_accounts,
+                "#2ecc71",
+                "nových účtů",
+            ),
+            distinct_active: stats.distinct_active_players,
+            new_total: stats.series.iter().map(|day| day.new_accounts).sum(),
+            total_users: stats.total_users,
+            unknown_created: stats.unknown_created_accounts,
+            online: state.sessions.active_player_count(),
+        }),
+        Err(err) => {
+            tracing::error!(%err, "čtení statistik selhalo");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+        }
+    }
 }
 
 // --- Přihlášení, setup a 2FA ---
@@ -1189,6 +1248,7 @@ pub fn router() -> Router<AppState> {
         .route("/audit", get(audit_page))
         .route("/bulk", get(bulk_page))
         .route("/logins", get(logins_page))
+        .route("/stats", get(stats_page))
         .route("/setup", post(setup))
         .route("/login", post(login))
         .route("/login/totp", post(login_totp))

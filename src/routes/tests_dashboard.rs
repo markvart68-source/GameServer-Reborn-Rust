@@ -1417,3 +1417,267 @@ fn setup_checklist_all_done_and_undone() {
     assert_eq!(done, vec![false, false, false, false, true]);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test]
+async fn event_schedules_auto_on_off_and_manual_restore() {
+    let fx = fixture();
+    let cookie = admin_cookie(&fx.app).await;
+    let auth = [("cookie", cookie.as_str())];
+    let now = crate::routes::common::now_secs();
+
+    // Bez přihlášení plánování ani statistiky nejdou.
+    for (method, uri) in [
+        ("GET", "/dashboard/api/event/schedules"),
+        ("GET", "/dashboard/api/stats?days=14"),
+    ] {
+        let response = call(&fx.app, method, uri, &[], Body::empty()).await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{uri}");
+    }
+
+    // Ruční event jako dosud.
+    let manual = 1_700_000_000i64;
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/event/set",
+        &auth,
+        json!({ "timestamp": manual }),
+    )
+    .await;
+    assert_eq!(response.json()["lobbyTime"], manual * 1000);
+    assert_eq!(response.json()["overridden"], false);
+
+    // Neplatné plány: konec před začátkem, už skončený, bez eventu.
+    for body in [
+        json!({ "timestamp": manual, "startsAt": now + 3600, "endsAt": now + 60 }),
+        json!({ "timestamp": manual, "startsAt": now - 7200, "endsAt": now - 3600 }),
+        json!({ "timestamp": 0, "startsAt": now - 60, "endsAt": now + 3600 }),
+    ] {
+        let response = call_json(
+            &fx.app,
+            "POST",
+            "/dashboard/api/event/schedules",
+            &auth,
+            body,
+        )
+        .await;
+        assert_eq!(
+            response.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            response.text()
+        );
+        assert!(response.json()["error"].is_string());
+    }
+
+    // Plán v právě běžícím okně se zapne hned a přebije ruční čas.
+    let scheduled = 1_600_000_000i64;
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/event/schedules",
+        &auth,
+        json!({
+            "name": "Testovací event",
+            "timestamp": scheduled,
+            "startsAt": now - 60,
+            "endsAt": now + 3600
+        }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let schedule_id = response.json()["schedule"]["id"].as_i64().unwrap();
+    assert_eq!(response.json()["schedule"]["state"], "active");
+    assert_eq!(response.json()["activeScheduleId"], schedule_id);
+    assert_eq!(
+        fx.state.lobby_time.load(Ordering::Relaxed),
+        scheduled * 1000
+    );
+    // Hra vidí naplánovaný čas.
+    let response = call(&fx.app, "GET", "/mh/games/lobby/time", &[], Body::empty()).await;
+    assert!(
+        response.text().contains(&format!(
+            "<epochMilliseconds>{}</epochMilliseconds>",
+            scheduled * 1000
+        )),
+        "{}",
+        response.text()
+    );
+
+    // Ruční nastavení během plánu se uloží, ale plán má přednost.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/event/set",
+        &auth,
+        json!({ "timestamp": manual }),
+    )
+    .await;
+    assert_eq!(response.json()["lobbyTime"], scheduled * 1000);
+    assert_eq!(response.json()["manualLobbyTime"], manual * 1000);
+    assert_eq!(response.json()["overridden"], true);
+
+    // Vypnutí plánu obnoví ruční čas; zapnutí ho zase přebije.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/event/schedules/toggle",
+        &auth,
+        json!({ "id": schedule_id, "enabled": false }),
+    )
+    .await;
+    assert_eq!(response.json()["lobbyTime"], manual * 1000);
+    assert_eq!(response.json()["overridden"], false);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/event/schedules/toggle",
+        &auth,
+        json!({ "id": schedule_id, "enabled": true }),
+    )
+    .await;
+    assert_eq!(response.json()["lobbyTime"], scheduled * 1000);
+
+    // Po skončení okna plánovač (reconcile) obnoví ruční čas.
+    crate::event_schedule::reconcile(&fx.state, now + 3601);
+    assert_eq!(fx.state.lobby_time.load(Ordering::Relaxed), manual * 1000);
+    assert_eq!(fx.state.active_schedule_id.load(Ordering::Relaxed), 0);
+    // V reálném čase okno ještě běží, takže výpis plán zase
+    // aktivuje (simulace výše jen ověřila vypnutí po konci).
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/event/schedules",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.json()["schedules"][0]["state"], "active");
+    assert_eq!(response.json()["lobbyTime"], scheduled * 1000);
+
+    // Smazání aktivního plánu obnoví ruční čas; druhé je 404.
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/event/schedules/delete",
+        &auth,
+        json!({ "id": schedule_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["lobbyTime"], manual * 1000);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/api/event/schedules/delete",
+        &auth,
+        json!({ "id": schedule_id }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+
+    // Audit log: vytvoření/přepnutí/smazání adminem i automatické
+    // zapnutí a vypnutí systémem.
+    let audit = fx.state.db.list_audit_log(100).unwrap();
+    let actions: Vec<(&str, &str)> = audit
+        .iter()
+        .map(|e| (e.actor.as_str(), e.action.as_str()))
+        .collect();
+    for expected in [
+        (ADMIN_EMAIL, "event_schedule_create"),
+        (ADMIN_EMAIL, "event_schedule_toggle"),
+        (ADMIN_EMAIL, "event_schedule_delete"),
+        ("system", "event_schedule_started"),
+        ("system", "event_schedule_ended"),
+    ] {
+        assert!(
+            actions.contains(&expected),
+            "{expected:?} chybí v {actions:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn dashboard_stats_api_and_page() {
+    let fx = fixture();
+    let cookie = admin_cookie(&fx.app).await;
+    let auth = [("cookie", cookie.as_str())];
+    let now = crate::routes::common::now_secs();
+    let today = now.div_euclid(86_400) * 86_400;
+    // Fixture účty vznikly dnes (CreatedAt při insertu); jedno
+    // posuneme o den zpět a jedno necháme bez data vzniku.
+    fx.state
+        .db
+        .update_user_created_at("222", Some(today - 86_400 + 3600))
+        .unwrap();
+    fx.state.db.update_user_created_at("333", None).unwrap();
+    for (mayhem_id, result, at) in [
+        ("111", "ok", today + 100),
+        ("111", "ok", today + 200),
+        ("222", "ok", today + 300),
+        ("333", "banned", today + 400),
+    ] {
+        fx.state
+            .db
+            .insert_player_login(mayhem_id, None, None, "", "connect_auth", result, at)
+            .unwrap();
+    }
+
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/stats?days=14",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let body = response.json();
+    assert_eq!(body["days"], 14);
+    assert_eq!(body["series"].as_array().unwrap().len(), 14);
+    let last = &body["series"][13];
+    assert_eq!(last["activePlayers"], 2);
+    assert_eq!(last["newAccounts"], 1);
+    assert_eq!(body["series"][12]["newAccounts"], 1);
+    assert_eq!(body["distinctActivePlayers"], 2);
+    assert_eq!(body["totalUsers"], 3);
+    assert_eq!(body["unknownCreatedAccounts"], 1);
+
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/stats?days=30",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.json()["series"].as_array().unwrap().len(), 30);
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/api/stats?days=7",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+
+    // Stránka statistik s oběma SVG grafy, jen pro admina.
+    let response = call(
+        &fx.app,
+        "GET",
+        "/dashboard/stats?days=30",
+        &auth,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let text = response.text();
+    assert!(text.contains("<h1>Statistiky</h1>"), "{text}");
+    assert_eq!(text.matches("<svg").count(), 2, "{text}");
+    assert!(text.contains("Aktivní hráči za den"), "{text}");
+    assert!(text.contains("Nové účty za den"), "{text}");
+    assert!(text.contains("posledních 30 dní"), "{text}");
+    let response = call(&fx.app, "GET", "/dashboard/stats", &[], Body::empty()).await;
+    assert!(!response.text().contains("<h1>Statistiky</h1>"));
+}

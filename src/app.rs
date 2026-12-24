@@ -36,8 +36,17 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub sessions: Arc<SessionManager>,
     pub started_at: Instant,
-    /// Herní čas pro lobby/time; 0 = aktuální čas (global.lobbyTime).
+    /// Efektivní herní čas pro lobby/time; 0 = aktuální čas
+    /// (global.lobbyTime). Drží ho plánovač eventů: aktivní
+    /// naplánovaný event má přednost před ručním nastavením.
     pub lobby_time: Arc<AtomicI64>,
+    /// Ručně nastavený herní čas z dashboardu (0 = aktuální
+    /// čas); po skončení naplánovaného eventu se obnoví.
+    pub manual_lobby_time: Arc<AtomicI64>,
+    /// Id právě aktivního naplánovaného eventu (0 = žádný).
+    pub active_schedule_id: Arc<AtomicI64>,
+    /// Poslední kontrola plánů (unix sekundy) pro throttling.
+    pub last_schedule_check: Arc<AtomicI64>,
     /// Stav serveru pro dashboard (global.running); false → 503 mimo dashboard.
     pub running: Arc<AtomicBool>,
     /// Cesta ke config souboru pro dashboard (čtení/úprava konfigurace).
@@ -76,13 +85,16 @@ impl AppState {
             config.backup_interval_ms,
         ));
         let updater = Arc::new(crate::updater::UpdaterState::new(&config));
-        Self {
+        let state = Self {
             updater,
             config: Arc::new(config),
             db: Arc::new(db),
             sessions,
             started_at: Instant::now(),
             lobby_time: Arc::new(AtomicI64::new(0)),
+            manual_lobby_time: Arc::new(AtomicI64::new(0)),
+            active_schedule_id: Arc::new(AtomicI64::new(0)),
+            last_schedule_check: Arc::new(AtomicI64::new(0)),
             running: Arc::new(AtomicBool::new(true)),
             config_path: Arc::new(PathBuf::from("config.toml")),
             admin_sessions: Arc::new(Mutex::new(HashMap::new())),
@@ -99,7 +111,11 @@ impl AppState {
             backups,
             file_cache: Arc::new(JsonCache::default()),
             maintenance: Arc::new(tokio::sync::RwLock::new(())),
-        }
+        };
+        // Naplánovaný event v okně se zapne hned při startu
+        // (plány jsou v databázi, přežijí restart).
+        crate::event_schedule::reconcile(&state, crate::routes::common::now_secs());
+        state
     }
 
     pub fn with_config_path(mut self, path: PathBuf) -> Self {

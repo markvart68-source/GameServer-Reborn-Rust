@@ -72,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("neplatná adresa {}:{}", config.ip, config.listen_port))?;
     let state = AppState::new(config, db, sessions).with_config_path(config_path);
     spawn_backup_scheduler(state.clone());
+    gameserver_reborn::event_schedule::spawn_scheduler(state.clone());
     gameserver_reborn::updater::spawn_startup_check(state.clone());
     // Kanál, kterým updater po instalaci vyžádá graceful shutdown;
     // novou binárku pak spustí kód níže po ukončení serveru.

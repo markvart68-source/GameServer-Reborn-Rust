@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Plánování eventů od–do v dashboardu **Event**
+  (`/dashboard/event`, API `GET|POST /dashboard/api/event/schedules`,
+  `POST .../event/schedules/delete` a `.../toggle`, jen admin):
+  plán (event + okno začátek–konec) se ukládá do tabulky
+  `EventSchedule` v `users.db` a přežije restart. Server okno
+  každých 30 s kontroluje, v okně automaticky zapne naplánovaný
+  herní čas a po skončení obnoví ručně nastavený čas – ruční
+  event funguje jako dosud, aktivní plán má jen přednost
+  (`event/get` a `event/set` nově vrací `manualLobbyTime`,
+  `activeScheduleId`, `overridden`). Při překryvu vyhrává plán
+  s nejpozdějším začátkem; vypnutí/smazání aktivního plánu hned
+  obnoví ruční čas. Vytvoření/přepnutí/smazání i automatické
+  zapnutí/vypnutí (actor `system`) se zapisuje do audit logu.
+- Statistiky v dashboardu **Statistiky** (`/dashboard/stats`,
+  API `GET /dashboard/api/stats?days=14|30`, jen admin): denní
+  aktivní hráči (různí hráči s úspěšným přihlášením, z tabulky
+  `PlayerLogins`) a nové účty za posledních 14/30 dní jako
+  jednoduché SVG sloupcové grafy generované na serveru bez JS
+  knihoven, plus souhrny. Nové účty se počítají z nového sloupce
+  `UserData.CreatedAt` (plní se při vytvoření účtu; starší účty
+  bez data vzniku se nepočítají a stránka to poznamená).
+  Dny jsou v UTC.
+
 - TSTO integrace ověřena proti dokumentaci tsto.app: sendCode
   posílá i parametr `username`, endpoint je `https://tsto.app`
   (dřív `api.tsto.app`), API klíč se nikdy neloguje. Nově

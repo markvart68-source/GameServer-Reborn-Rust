@@ -3,6 +3,8 @@
 {% block content %}
 <h1>Event</h1>
 <p>Current lobby time: <strong id="current">Loading…</strong> <span id="current-name"></span></p>
+<p id="override-note"></p>
+<h2>Ruční nastavení</h2>
 <div class="dash-row">
   <label for="lobbytime">Event</label>
   <select id="lobbytime" name="lobbytime"></select>
@@ -10,38 +12,112 @@
   <button onclick="setTimestamp(0)">Current time (no event)</button>
   <span class="dash-msg" id="msg"></span>
 </div>
+<h2>Plánování eventů od–do</h2>
+<p>Naplánovaný event se v zadaném okně zapne automaticky a po
+skončení se obnoví ručně nastavený čas. Aktivní plán má přednost
+před ručním nastavením. Časy se zadávají v místním čase prohlížeče.
+Při překrývání plánů vyhrává ten s nejpozdějším začátkem.</p>
+<div class="dash-row">
+  <label for="sched-event">Event</label>
+  <select id="sched-event"></select>
+  <input id="sched-name" type="text" maxlength="100" placeholder="Název plánu (volitelný)">
+</div>
+<div class="dash-row">
+  <label for="sched-start">Od</label>
+  <input id="sched-start" type="datetime-local">
+  <label for="sched-end">Do</label>
+  <input id="sched-end" type="datetime-local">
+  <button onclick="createSchedule()">Naplánovat</button>
+  <span class="dash-msg" id="sched-msg"></span>
+</div>
+<table class="dash-table">
+  <thead><tr><th>Plán</th><th>Event</th><th>Od</th><th>Do</th><th>Stav</th><th>Akce</th></tr></thead>
+  <tbody id="sched-rows"><tr><td colspan="6">Načítám…</td></tr></tbody>
+</table>
 {% endblock %}
 {% block scripts %}
 <script>
+const STATE_LABELS = {upcoming: 'naplánováno', active: 'aktivní', ended: 'skončilo', disabled: 'vypnuto'};
 async function loadCurrent(){
   const r = await api('/dashboard/api/event/get');
   if (r.ok) {
     document.getElementById('current').textContent = r.data.lobbyTime;
     document.getElementById('current-name').textContent = r.data.eventName ? '(' + r.data.eventName + ')' : '';
+    document.getElementById('override-note').textContent = r.data.overridden
+      ? 'Právě běží naplánovaný event (plán #' + r.data.activeScheduleId + '); ruční čas ' +
+        r.data.manualLobbyTime + ' se obnoví po jeho skončení.'
+      : '';
   }
 }
 async function loadEvents(){
   const res = await fetch('/dashboard/assets/events.json');
   const obj = await res.json();
-  const sel = document.getElementById('lobbytime');
-  for (const [group, events] of Object.entries(obj)) {
-    const og = document.createElement('optgroup'); og.label = group;
-    for (const e of events) {
-      const o = document.createElement('option');
-      o.value = e.timestamp; o.textContent = e.name;
-      og.appendChild(o);
+  for (const selId of ['lobbytime', 'sched-event']) {
+    const sel = document.getElementById(selId);
+    for (const [group, events] of Object.entries(obj)) {
+      const og = document.createElement('optgroup'); og.label = group;
+      for (const e of events) {
+        const o = document.createElement('option');
+        o.value = e.timestamp; o.textContent = e.name;
+        og.appendChild(o);
+      }
+      sel.appendChild(og);
     }
-    sel.appendChild(og);
   }
 }
 async function setTimestamp(ts){
   const r = await api('/dashboard/api/event/set', {method:'POST', body: JSON.stringify({timestamp: ts})});
   document.getElementById('msg').textContent = r.ok
-    ? 'Lobby time set to ' + r.data.lobbyTime + (r.data.eventName ? ' (' + r.data.eventName + ')' : '')
+    ? 'Lobby time set to ' + r.data.lobbyTime + (r.data.eventName ? ' (' + r.data.eventName + ')' : '') +
+      (r.data.overridden ? ' – ruční čas platí až po skončení naplánovaného eventu.' : '')
     : r.text;
   loadCurrent();
 }
 function setEvent(){ setTimestamp(Number(document.getElementById('lobbytime').value)); }
-loadCurrent(); loadEvents();
+async function loadSchedules(){
+  const r = await api('/dashboard/api/event/schedules');
+  const tbody = document.getElementById('sched-rows');
+  if (!r.ok) { tbody.innerHTML = '<tr><td colspan="6">' + esc(r.text) + '</td></tr>'; return; }
+  if (!r.data.schedules.length) {
+    tbody.innerHTML = '<tr><td colspan="6">Žádné naplánované eventy.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = r.data.schedules.map(s =>
+    '<tr><td>' + esc(s.name || ('#' + s.id)) + '</td>' +
+    '<td>' + esc(s.eventName || s.lobbyTime) + '</td>' +
+    '<td>' + esc(new Date(s.startsAt * 1000).toLocaleString()) + '</td>' +
+    '<td>' + esc(new Date(s.endsAt * 1000).toLocaleString()) + '</td>' +
+    '<td>' + esc(STATE_LABELS[s.state] || s.state) + '</td>' +
+    '<td><button onclick="toggleSchedule(' + s.id + ',' + (!s.enabled) + ')">' +
+      (s.enabled ? 'Vypnout' : 'Zapnout') + '</button> ' +
+    '<button onclick="deleteSchedule(' + s.id + ')">Smazat</button></td></tr>'
+  ).join('');
+}
+async function createSchedule(){
+  const start = document.getElementById('sched-start').value;
+  const end = document.getElementById('sched-end').value;
+  const msg = document.getElementById('sched-msg');
+  if (!start || !end) { msg.textContent = 'Vyplň začátek i konec plánu.'; return; }
+  const r = await api('/dashboard/api/event/schedules', {method:'POST', body: JSON.stringify({
+    name: document.getElementById('sched-name').value,
+    timestamp: Number(document.getElementById('sched-event').value),
+    startsAt: Math.floor(new Date(start).getTime() / 1000),
+    endsAt: Math.floor(new Date(end).getTime() / 1000)
+  })});
+  msg.textContent = r.ok ? 'Event naplánován.' : ((r.data && r.data.error) || r.text);
+  loadCurrent(); loadSchedules();
+}
+async function toggleSchedule(id, enabled){
+  const r = await api('/dashboard/api/event/schedules/toggle', {method:'POST', body: JSON.stringify({id, enabled})});
+  document.getElementById('sched-msg').textContent = r.ok ? '' : ((r.data && r.data.error) || r.text);
+  loadCurrent(); loadSchedules();
+}
+async function deleteSchedule(id){
+  if (!confirm('Smazat tento plán eventu?')) return;
+  const r = await api('/dashboard/api/event/schedules/delete', {method:'POST', body: JSON.stringify({id})});
+  document.getElementById('sched-msg').textContent = r.ok ? '' : ((r.data && r.data.error) || r.text);
+  loadCurrent(); loadSchedules();
+}
+loadCurrent(); loadEvents(); loadSchedules();
 </script>
 {% endblock %}

@@ -99,6 +99,17 @@ impl Database {
         if !has_column {
             conn.execute_batch("ALTER TABLE UserData ADD COLUMN LastPlayedTime INTEGER;")?;
         }
+        // Datum vzniku účtu pro statistiky nových účtů. Starší
+        // databáze ho nemají – zůstane NULL (neznámé) a statistiky
+        // takové účty do nových nepočítají.
+        let has_created_at: bool = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('UserData') WHERE name = 'CreatedAt'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_created_at {
+            conn.execute_batch("ALTER TABLE UserData ADD COLUMN CreatedAt INTEGER;")?;
+        }
         Ok(())
     }
 
@@ -146,13 +157,20 @@ impl Database {
     }
 
     pub fn insert_user(&self, user: &UserRecord) -> Result<(), DbError> {
+        // CreatedAt (unix sekundy) se plní při vzniku účtu pro
+        // statistiky nových účtů; není součástí UserRecord.
+        let created_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
         self.lock().execute(
             "INSERT INTO UserData (
                 MayhemId, UserId, UserName, UserEmail, UserCred,
                 UserAccessToken, UserAccessCode, UserRefreshToken,
                 SessionId, SessionKey, WholeLandToken,
-                LandSavePath, CurrencySavePath, AdvertisingId, LastPlayedTime
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                LandSavePath, CurrencySavePath, AdvertisingId, LastPlayedTime,
+                CreatedAt
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 user.mayhem_id,
                 user.user_id,
@@ -169,9 +187,23 @@ impl Database {
                 user.currency_save_path,
                 user.advertising_id,
                 user.last_played_time,
+                created_at,
             ],
         )?;
         Ok(())
+    }
+
+    /// Nastaví datum vzniku účtu (unix sekundy, `None` = neznámé).
+    /// Pro testy a případné ruční doplnění u starších účtů.
+    pub fn update_user_created_at(
+        &self,
+        mayhem_id: &str,
+        created_at: Option<i64>,
+    ) -> Result<usize, DbError> {
+        Ok(self.lock().execute(
+            "UPDATE UserData SET CreatedAt = ?1 WHERE MayhemId = ?2",
+            params![created_at, mayhem_id],
+        )?)
     }
 
     pub fn user_by_mayhem_id(&self, mayhem_id: &str) -> Result<Option<UserRecord>, DbError> {
@@ -1278,6 +1310,195 @@ impl Database {
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+
+    // --- Plánované eventy (tabulka EventSchedule) ---
+
+    /// Vytvoří naplánovaný event: v okně `starts_at`..`ends_at`
+    /// (unix sekundy) se automaticky použije `lobby_time_ms`
+    /// jako herní čas. Vrací id nového záznamu.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_event_schedule(
+        &self,
+        name: &str,
+        lobby_time_ms: i64,
+        starts_at: i64,
+        ends_at: i64,
+        created_by: &str,
+        now: i64,
+    ) -> Result<i64, DbError> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO EventSchedule
+                 (name, lobby_time_ms, starts_at, ends_at, enabled,
+                  created_by, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?6)",
+            params![name, lobby_time_ms, starts_at, ends_at, created_by, now],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Všechny naplánované eventy, seřazené podle začátku.
+    pub fn list_event_schedules(&self) -> Result<Vec<EventSchedule>, DbError> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, lobby_time_ms, starts_at, ends_at, enabled,
+                    created_by, created_at, updated_at
+             FROM EventSchedule ORDER BY starts_at, id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(EventSchedule {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                lobby_time_ms: row.get(2)?,
+                starts_at: row.get(3)?,
+                ends_at: row.get(4)?,
+                enabled: row.get::<_, i64>(5)? != 0,
+                created_by: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn delete_event_schedule(&self, id: i64) -> Result<usize, DbError> {
+        Ok(self
+            .lock()
+            .execute("DELETE FROM EventSchedule WHERE id = ?1", params![id])?)
+    }
+
+    pub fn set_event_schedule_enabled(
+        &self,
+        id: i64,
+        enabled: bool,
+        now: i64,
+    ) -> Result<usize, DbError> {
+        Ok(self.lock().execute(
+            "UPDATE EventSchedule SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
+            params![enabled as i64, now, id],
+        )?)
+    }
+
+    // --- Statistiky pro dashboard ---
+
+    /// Denní statistiky za posledních `days` dní (včetně dneška,
+    /// dny v UTC): aktivní hráči = počet různých MayhemId
+    /// s úspěšným přihlášením (`PlayerLogins`, result `ok`)
+    /// v daný den, nové účty = účty s `CreatedAt` v daný den
+    /// (starší účty bez `CreatedAt` se nepočítají a hlásí se
+    /// zvlášť jako `unknown_created_accounts`).
+    pub fn daily_stats(&self, days: i64, now: i64) -> Result<DashboardStats, DbError> {
+        let days = days.clamp(1, 366);
+        let today_start = now.div_euclid(86_400) * 86_400;
+        let first_day = today_start - (days - 1) * 86_400;
+        let end_exclusive = today_start + 86_400;
+        let mut series: Vec<DailyStat> = (0..days)
+            .map(|i| DailyStat {
+                day_start: first_day + i * 86_400,
+                active_players: 0,
+                new_accounts: 0,
+            })
+            .collect();
+        let conn = self.lock();
+        // Aktivní hráči: unikátní MayhemId na den i za celé období.
+        let mut per_day: Vec<std::collections::HashSet<String>> =
+            (0..days).map(|_| Default::default()).collect();
+        let mut distinct_active: std::collections::HashSet<String> = Default::default();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT mayhem_id, created_at FROM PlayerLogins
+                 WHERE result = 'ok' AND created_at >= ?1 AND created_at < ?2",
+            )?;
+            let rows = stmt.query_map(params![first_day, end_exclusive], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (mayhem_id, created_at) = row?;
+                let index = ((created_at - first_day) / 86_400) as usize;
+                if index < per_day.len() {
+                    per_day[index].insert(mayhem_id.clone());
+                }
+                distinct_active.insert(mayhem_id);
+            }
+        }
+        for (stat, players) in series.iter_mut().zip(per_day.iter()) {
+            stat.active_players = players.len() as i64;
+        }
+        // Nové účty podle CreatedAt.
+        {
+            let mut stmt = conn.prepare(
+                "SELECT CreatedAt FROM UserData
+                 WHERE CreatedAt IS NOT NULL AND CreatedAt >= ?1 AND CreatedAt < ?2",
+            )?;
+            let rows = stmt.query_map(params![first_day, end_exclusive], |row| {
+                row.get::<_, i64>(0)
+            })?;
+            for row in rows {
+                let created_at = row?;
+                let index = ((created_at - first_day) / 86_400) as usize;
+                if index < series.len() {
+                    series[index].new_accounts += 1;
+                }
+            }
+        }
+        let total_users: i64 =
+            conn.query_row("SELECT COUNT(*) FROM UserData", [], |row| row.get(0))?;
+        let unknown_created_accounts: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM UserData WHERE CreatedAt IS NULL",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(DashboardStats {
+            series,
+            distinct_active_players: distinct_active.len() as i64,
+            total_users,
+            unknown_created_accounts,
+        })
+    }
+}
+
+/// Naplánovaný event (tabulka EventSchedule): v okně
+/// `starts_at`..`ends_at` (unix sekundy) se jako herní čas
+/// (lobby/time) automaticky použije `lobby_time_ms`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventSchedule {
+    pub id: i64,
+    /// Popisek od admina (může být prázdný).
+    pub name: String,
+    /// Herní čas eventu v milisekundách (jako ruční lobbyTime).
+    pub lobby_time_ms: i64,
+    /// Začátek okna, unix sekundy.
+    pub starts_at: i64,
+    /// Konec okna (výlučně), unix sekundy.
+    pub ends_at: i64,
+    pub enabled: bool,
+    /// Kdo plán vytvořil (e-mail admina, nebo `x-admin-key`).
+    pub created_by: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Jeden den statistik dashboardu (den začíná o půlnoci UTC).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DailyStat {
+    /// Začátek dne, unix sekundy (UTC).
+    pub day_start: i64,
+    /// Různí hráči s úspěšným přihlášením v daný den.
+    pub active_players: i64,
+    /// Účty vzniklé v daný den (podle `UserData.CreatedAt`).
+    pub new_accounts: i64,
+}
+
+/// Denní statistiky + souhrny pro dashboard (viz
+/// [`Database::daily_stats`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DashboardStats {
+    pub series: Vec<DailyStat>,
+    /// Různí aktivní hráči za celé období.
+    pub distinct_active_players: i64,
+    pub total_users: i64,
+    /// Účty bez známého data vzniku (starší než CreatedAt).
+    pub unknown_created_accounts: i64,
 }
 
 /// Kolik záznamů přehledu přihlášení se drží (starší se při
@@ -1391,7 +1612,8 @@ CREATE TABLE IF NOT EXISTS UserData (
     LandSavePath TEXT,
     CurrencySavePath TEXT,
     AdvertisingId TEXT,
-    LastPlayedTime INTEGER
+    LastPlayedTime INTEGER,
+    CreatedAt INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_userid ON UserData(UserId);
 CREATE INDEX IF NOT EXISTS idx_mayhemid ON UserData(MayhemId);
@@ -1465,6 +1687,19 @@ CREATE INDEX IF NOT EXISTS idx_player_logins_created
     ON PlayerLogins(created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_player_logins_mayhem
     ON PlayerLogins(mayhem_id, id DESC);
+CREATE TABLE IF NOT EXISTS EventSchedule (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL DEFAULT '',
+    lobby_time_ms INTEGER NOT NULL,
+    starts_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_schedule_window
+    ON EventSchedule(enabled, starts_at, ends_at);
 ";
 
 #[cfg(test)]
@@ -1575,6 +1810,82 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].ip, "127.0.0.1");
         assert_eq!(db.list_player_logins(1, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn event_schedule_roundtrip() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.list_event_schedules().unwrap().is_empty());
+        let id = db
+            .insert_event_schedule(
+                "Halloween",
+                1_700_000_000_000,
+                1_800_000_000,
+                1_800_086_400,
+                "admin@example.com",
+                1_700_000_000,
+            )
+            .unwrap();
+        let schedules = db.list_event_schedules().unwrap();
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].id, id);
+        assert_eq!(schedules[0].name, "Halloween");
+        assert!(schedules[0].enabled);
+        assert_eq!(
+            db.set_event_schedule_enabled(id, false, 1_700_000_060)
+                .unwrap(),
+            1
+        );
+        assert!(!db.list_event_schedules().unwrap()[0].enabled);
+        assert_eq!(db.delete_event_schedule(id).unwrap(), 1);
+        assert_eq!(db.delete_event_schedule(id).unwrap(), 0);
+        assert!(db.list_event_schedules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn daily_stats_active_and_new_accounts() {
+        let db = Database::open_in_memory().unwrap();
+        // now = 2023-11-14T22:13:20Z; dnešek (UTC) začíná 1699920000.
+        let now = 1_700_000_000;
+        let today = 1_699_920_000;
+        for (mayhem_id, user_id, created_at) in [
+            ("111", 1001, Some(today + 3600)),
+            ("222", 1002, Some(today - 86_400 + 3600)),
+            ("333", 1003, None), // starší účet bez data vzniku
+        ] {
+            db.insert_user(&UserRecord {
+                mayhem_id: Some(mayhem_id.to_owned()),
+                user_id: Some(user_id),
+                ..Default::default()
+            })
+            .unwrap();
+            db.update_user_created_at(mayhem_id, created_at).unwrap();
+        }
+        // Aktivní: 111 dvakrát dnes (počítá se jednou), 222 dnes
+        // i včera, odmítnuté přihlášení 333 se nepočítá.
+        for (mayhem_id, result, at) in [
+            ("111", "ok", today + 100),
+            ("111", "ok", today + 200),
+            ("222", "ok", today + 300),
+            ("222", "ok", today - 86_400 + 300),
+            ("333", "banned", today + 400),
+            ("111", "ok", today - 20 * 86_400), // mimo 14denní okno
+        ] {
+            db.insert_player_login(mayhem_id, None, None, "", "connect_auth", result, at)
+                .unwrap();
+        }
+        let stats = db.daily_stats(14, now).unwrap();
+        assert_eq!(stats.series.len(), 14);
+        assert_eq!(stats.series[13].day_start, today);
+        assert_eq!(stats.series[13].active_players, 2);
+        assert_eq!(stats.series[13].new_accounts, 1);
+        assert_eq!(stats.series[12].active_players, 1);
+        assert_eq!(stats.series[12].new_accounts, 1);
+        assert_eq!(stats.series[0].active_players, 0);
+        assert_eq!(stats.distinct_active_players, 2);
+        assert_eq!(stats.total_users, 3);
+        assert_eq!(stats.unknown_created_accounts, 1);
+        assert_eq!(db.daily_stats(30, now).unwrap().series.len(), 30);
     }
 
     #[test]

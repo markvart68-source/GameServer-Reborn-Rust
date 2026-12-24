@@ -31,6 +31,10 @@ use super::dashboard::{admin_actor, admin_unauthorized, audit, cookie_value, is_
 use crate::app::AppState;
 use crate::config::Config;
 use crate::db::UserRecord;
+use crate::event_schedule::{
+    event_name_for, normalize_lobby_time_ms, normalize_window_secs, schedule_state,
+    validate_schedule,
+};
 
 /// POST /dashboard/api/tsto/handshake – ověří TSTO API klíč
 /// přes GET https://tsto.app/api/handshake (jen admin, na
@@ -228,46 +232,35 @@ async fn general_stop(State(state): State<AppState>, headers: HeaderMap) -> Resp
 
 // --- Event ---
 
-fn event_name_for(lobby_time_ms: i64) -> Option<String> {
-    if lobby_time_ms == 0 {
-        return None;
-    }
-    static EVENTS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    let events = EVENTS.get_or_init(|| {
-        serde_json::from_slice(include_bytes!("../../assets/events.json"))
-            .unwrap_or_else(|_| json!({}))
-    });
-    let seconds = if lobby_time_ms > 100_000_000_000 {
-        lobby_time_ms / 1000
-    } else {
-        lobby_time_ms
-    };
-    events
-        .as_object()?
-        .values()
-        .filter_map(Value::as_array)
-        .flatten()
-        .find(|e| e.get("timestamp").and_then(Value::as_i64) == Some(seconds))
-        .and_then(|e| e.get("name").and_then(Value::as_str))
-        .map(str::to_owned)
-}
-
+/// Ruční nastavení eventu z dashboardu. Ukládá se jako ruční
+/// čas; aktivní naplánovaný event má přednost a ruční čas se
+/// použije po jeho skončení (odpověď to hlásí přes
+/// `activeScheduleId` / `overridden`).
 async fn event_set(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
     let actor = admin_actor(&state, &headers);
     let body = json_body(&body);
-    let mut ts = i64_field(&body, "timestamp").unwrap_or(0);
-    if ts > 0 && ts < 100_000_000_000 {
-        ts *= 1000;
-    }
-    state.lobby_time.store(ts, Ordering::Relaxed);
-    tracing::info!(lobby_time = ts, "lobbyTime nastaven z dashboardu");
+    let ts = normalize_lobby_time_ms(i64_field(&body, "timestamp").unwrap_or(0));
+    state.manual_lobby_time.store(ts, Ordering::Relaxed);
+    crate::event_schedule::reconcile(&state, now_secs());
+    tracing::info!(lobby_time = ts, "ruční lobbyTime nastaven z dashboardu");
     audit(&state, &actor, "event_set", &format!("lobbyTime={ts}"));
+    event_status_json(&state)
+}
+
+fn event_status_json(state: &AppState) -> Response {
+    let lobby_time = state.lobby_time.load(Ordering::Relaxed);
+    let manual = state.manual_lobby_time.load(Ordering::Relaxed);
+    let active_schedule_id = state.active_schedule_id.load(Ordering::Relaxed);
     axum::Json(json!({
-        "lobbyTime": ts,
-        "eventName": event_name_for(ts),
+        "lobbyTime": lobby_time,
+        "eventName": event_name_for(lobby_time),
+        "manualLobbyTime": manual,
+        "manualEventName": event_name_for(manual),
+        "activeScheduleId": if active_schedule_id == 0 { Value::Null } else { json!(active_schedule_id) },
+        "overridden": active_schedule_id != 0,
     }))
     .into_response()
 }
@@ -276,12 +269,250 @@ async fn event_get(State(state): State<AppState>, headers: HeaderMap) -> Respons
     if !is_admin(&state, &headers) {
         return admin_unauthorized();
     }
-    let lobby_time = state.lobby_time.load(Ordering::Relaxed);
-    axum::Json(json!({
-        "lobbyTime": lobby_time,
-        "eventName": event_name_for(lobby_time),
-    }))
-    .into_response()
+    crate::event_schedule::reconcile_throttled(&state);
+    event_status_json(&state)
+}
+
+fn schedule_json(schedule: &crate::db::EventSchedule, now: i64) -> Value {
+    json!({
+        "id": schedule.id,
+        "name": schedule.name,
+        "lobbyTime": schedule.lobby_time_ms,
+        "eventName": event_name_for(schedule.lobby_time_ms),
+        "startsAt": schedule.starts_at,
+        "endsAt": schedule.ends_at,
+        "enabled": schedule.enabled,
+        "state": schedule_state(schedule, now),
+        "createdBy": schedule.created_by,
+        "createdAt": schedule.created_at,
+    })
+}
+
+/// GET /dashboard/api/event/schedules – naplánované eventy
+/// od–do plus aktuální stav (efektivní/ruční čas, aktivní plán).
+async fn event_schedules_list(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    blocking(move || {
+        crate::event_schedule::reconcile(&state, now_secs());
+        let now = now_secs();
+        match state.db.list_event_schedules() {
+            Ok(schedules) => {
+                let lobby_time = state.lobby_time.load(Ordering::Relaxed);
+                let manual = state.manual_lobby_time.load(Ordering::Relaxed);
+                let active_schedule_id = state.active_schedule_id.load(Ordering::Relaxed);
+                axum::Json(json!({
+                    "schedules": schedules.iter().map(|s| schedule_json(s, now)).collect::<Vec<_>>(),
+                    "lobbyTime": lobby_time,
+                    "eventName": event_name_for(lobby_time),
+                    "manualLobbyTime": manual,
+                    "activeScheduleId": if active_schedule_id == 0 { Value::Null } else { json!(active_schedule_id) },
+                }))
+                .into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "čtení naplánovaných eventů selhalo");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/event/schedules – naplánuje event
+/// `{name?, timestamp, startsAt, endsAt}` (časy okna unix
+/// sekundy, případně milisekundy). Plán se v okně zapne
+/// automaticky a po skončení se obnoví ruční čas.
+async fn event_schedules_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let actor = admin_actor(&state, &headers);
+    let body = json_body(&body);
+    let name = str_field(&body, "name").unwrap_or_default();
+    let lobby_time_ms = normalize_lobby_time_ms(
+        i64_field(&body, "timestamp")
+            .or_else(|| i64_field(&body, "lobbyTime"))
+            .unwrap_or(0),
+    );
+    let starts_at = normalize_window_secs(i64_field(&body, "startsAt").unwrap_or(0));
+    let ends_at = normalize_window_secs(i64_field(&body, "endsAt").unwrap_or(0));
+    let now = now_secs();
+    let name = match validate_schedule(&name, lobby_time_ms, starts_at, ends_at, now) {
+        Ok(name) => name,
+        Err(message) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!({ "error": message })),
+            )
+                .into_response();
+        }
+    };
+    blocking(move || {
+        match state.db.insert_event_schedule(
+            &name,
+            lobby_time_ms,
+            starts_at,
+            ends_at,
+            &actor,
+            now,
+        ) {
+            Ok(id) => {
+                audit(
+                    &state,
+                    &actor,
+                    "event_schedule_create",
+                    &format!(
+                        "id={id} name={name:?} lobbyTime={lobby_time_ms} starts_at={starts_at} ends_at={ends_at}"
+                    ),
+                );
+                crate::event_schedule::reconcile(&state, now_secs());
+                let schedules = state.db.list_event_schedules().unwrap_or_default();
+                let created = schedules.iter().find(|s| s.id == id);
+                axum::Json(json!({
+                    "schedule": created.map(|s| schedule_json(s, now_secs())),
+                    "activeScheduleId": state.active_schedule_id.load(Ordering::Relaxed),
+                }))
+                .into_response()
+            }
+            Err(err) => {
+                tracing::error!(%err, "vytvoření naplánovaného eventu selhalo");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/event/schedules/delete `{id}` – smaže
+/// plán; byl-li aktivní, hned se obnoví ruční čas.
+async fn event_schedules_delete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let actor = admin_actor(&state, &headers);
+    let id = i64_field(&json_body(&body), "id").unwrap_or(0);
+    blocking(move || match state.db.delete_event_schedule(id) {
+        Ok(0) => (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({ "error": "Plán neexistuje." })),
+        )
+            .into_response(),
+        Ok(_) => {
+            audit(&state, &actor, "event_schedule_delete", &format!("id={id}"));
+            crate::event_schedule::reconcile(&state, now_secs());
+            event_status_json(&state)
+        }
+        Err(err) => {
+            tracing::error!(%err, "mazání naplánovaného eventu selhalo");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+        }
+    })
+    .await
+}
+
+/// POST /dashboard/api/event/schedules/toggle `{id, enabled}` –
+/// zapne/vypne plán bez mazání (vypnutí aktivního obnoví
+/// ruční čas, zapnutí v okně event hned aktivuje).
+async fn event_schedules_toggle(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let actor = admin_actor(&state, &headers);
+    let body = json_body(&body);
+    let id = i64_field(&body, "id").unwrap_or(0);
+    let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({ "error": "Chybí enabled (true/false)." })),
+        )
+            .into_response();
+    };
+    blocking(
+        move || match state.db.set_event_schedule_enabled(id, enabled, now_secs()) {
+            Ok(0) => (
+                StatusCode::NOT_FOUND,
+                axum::Json(json!({ "error": "Plán neexistuje." })),
+            )
+                .into_response(),
+            Ok(_) => {
+                audit(
+                    &state,
+                    &actor,
+                    "event_schedule_toggle",
+                    &format!("id={id} enabled={enabled}"),
+                );
+                crate::event_schedule::reconcile(&state, now_secs());
+                event_status_json(&state)
+            }
+            Err(err) => {
+                tracing::error!(%err, "přepnutí naplánovaného eventu selhalo");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+            }
+        },
+    )
+    .await
+}
+
+// --- Statistiky ---
+
+#[derive(Deserialize)]
+struct StatsQuery {
+    days: Option<i64>,
+}
+
+/// GET /dashboard/api/stats?days=14|30 – denní aktivní hráči
+/// (unikátní úspěšná přihlášení z PlayerLogins) a nové účty
+/// (UserData.CreatedAt), dny v UTC. Jen pro admina.
+async fn stats_daily(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<StatsQuery>,
+) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    let days = query.days.unwrap_or(14);
+    if days != 14 && days != 30 {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({ "error": "days musí být 14 nebo 30." })),
+        )
+            .into_response();
+    }
+    blocking(move || match state.db.daily_stats(days, now_secs()) {
+        Ok(stats) => axum::Json(json!({
+            "days": days,
+            "series": stats.series.iter().map(|day| json!({
+                "date": crate::stats::day_label(day.day_start),
+                "dayStart": day.day_start,
+                "activePlayers": day.active_players,
+                "newAccounts": day.new_accounts,
+            })).collect::<Vec<_>>(),
+            "distinctActivePlayers": stats.distinct_active_players,
+            "totalUsers": stats.total_users,
+            "unknownCreatedAccounts": stats.unknown_created_accounts,
+        }))
+        .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "čtení statistik selhalo");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response()
+        }
+    })
+    .await
 }
 
 // --- Users ---
@@ -1948,6 +2179,13 @@ pub fn router() -> Router<AppState> {
         .route("/general/stop", post(general_stop))
         .route("/event/set", post(event_set))
         .route("/event/get", get(event_get))
+        .route(
+            "/event/schedules",
+            get(event_schedules_list).post(event_schedules_create),
+        )
+        .route("/event/schedules/delete", post(event_schedules_delete))
+        .route("/event/schedules/toggle", post(event_schedules_toggle))
+        .route("/stats", get(stats_daily))
         .route("/users/get", post(users_get))
         .route("/users/update", post(users_update))
         .route("/users/delete", post(users_delete))
