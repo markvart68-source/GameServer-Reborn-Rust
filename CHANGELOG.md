@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.7 — 2026-12-24
 
 - **Avatary hráčů** i pro hru: hráč si v user dashboardu
   (sekce Účet) nahraje vlastní obrázek (PNG/JPEG/WebP podle
