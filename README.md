@@ -358,3 +358,50 @@ docker compose up -d --build
 - **Aktualizace:** `git pull && docker compose up -d --build`.
 - Pro veřejný provoz dej před server HTTPS reverse proxy
   (např. Caddy) a nastav SMTP/TSTO v `config.toml`.
+
+## Autoupdater
+
+Server umí po spuštění zkontrolovat, jestli na GitHubu není novější
+release, a případně se sám aktualizovat. Kontrola proběhne **jen
+jednou po startu** (asi 15 s po rozjezdu), za běhu se periodicky
+nekontroluje – další kontrolu lze kdykoli spustit ručně v admin
+dashboardu (General → Aktualizace → *Zkontrolovat aktualizace*,
+případně *Aktualizovat nyní*).
+
+Nastavení v `config.toml`:
+
+```toml
+auto_update = "check"      # "off" | "check" | "auto"
+update_channel = "stable"  # "stable" | "alpha"
+github_token = ""          # jen pro soukromý repozitář
+```
+
+- **`check`** (výchozí) – na novou verzi jen upozorní v logu
+  a v dashboardu. Výchozí je proto, že server se nemá sám
+  restartovat bez souhlasu provozovatele.
+- **`auto`** – balíček pro aktuální OS se stáhne, ověří se jeho
+  SHA256 proti `SHA256SUMS.txt` z release, vytvoří se záloha dat
+  (`pre-update`), binárka se nahradí (na Windows přes přejmenování
+  běžícího exe na `.old`, uklidí se při příštím startu; aktualizuje
+  se i donut launcher) a server se graceful restartuje. Config,
+  data, DLC ani zálohy se aktualizací nemění.
+- **`off`** – nekontroluje se nic (ruční kontrola z dashboardu
+  funguje dál).
+- **Kanál `stable`** bere jen stabilní release, **`alpha`** i
+  pre-release (alpha/beta/rc). Dokud vycházejí jen alpha verze,
+  je pro aktualizace potřeba kanál `alpha`.
+- Aktualizace se stahují vždy jen z oficiálního repozitáře
+  `markvart68-source/GameServer-Reborn-Rust`, který je pevně
+  zadrátovaný v kódu a v konfiguraci nejde změnit.
+- Repozitář je zatím **soukromý**, takže bez tokenu GitHub API
+  releasy nevrátí. Vytvoř fine-grained personal access token
+  s právem číst tento repozitář (Contents: read-only) a vlož ho
+  do `github_token`, nebo ho předej přes proměnnou prostředí
+  `GSR_GITHUB_TOKEN` (vhodnější, token pak není v souboru).
+  Token se nikdy neloguje a v dashboardu se maskuje.
+- V **Dockeru** se binárka neaktualizuje (režim `auto` se chová
+  jako `check`) – aktualizace patří do nového image:
+  `git pull && docker compose up -d --build`.
+- Chyba kontroly/instalace server nikdy neshodí, jen se zaloguje
+  a ukáže v dashboardu. Stažené balíčky se rozbalují do
+  `updates/<verze>/`.

@@ -26,3 +26,4 @@ pub mod metrics;
 pub mod proto;
 pub mod routes;
 pub mod session;
+pub mod updater;

@@ -18,6 +18,23 @@
   <button onclick="setRunning(false)">Stop server</button>
   <span class="dash-msg" id="msg"></span>
 </div>
+<h2>Aktualizace</h2>
+<div class="stats-grid">
+  <div class="stat-card"><div class="stat-content">
+    <div class="stat-label">Verze</div><div class="stat-value" id="version-div">Loading…</div>
+  </div></div>
+  <div class="stat-card"><div class="stat-content">
+    <div class="stat-label">Dostupná verze</div><div class="stat-value" id="available-div">–</div>
+  </div></div>
+  <div class="stat-card"><div class="stat-content">
+    <div class="stat-label">Režim / kanál</div><div class="stat-value" id="mode-div">–</div>
+  </div></div>
+</div>
+<div class="dash-row">
+  <button onclick="checkUpdates()">Zkontrolovat aktualizace</button>
+  <button id="apply-btn" onclick="applyUpdate()" disabled>Aktualizovat nyní</button>
+  <span class="dash-msg" id="update-msg"></span>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -33,6 +50,32 @@ async function setRunning(start){
   document.getElementById('msg').textContent = r.text;
   loadStats();
 }
+async function loadUpdate(){
+  const r = await api('/dashboard/api/update/status');
+  if (!r.ok) return;
+  document.getElementById('version-div').textContent = r.data.current_version;
+  document.getElementById('mode-div').textContent = r.data.mode + ' / ' + r.data.channel;
+  const avail = r.data.available;
+  document.getElementById('available-div').textContent = avail ? avail.version : '–';
+  document.getElementById('apply-btn').disabled = !avail || r.data.busy || r.data.in_docker;
+  let note = '';
+  if (r.data.restarting) note = 'Aktualizace nainstalována, server se restartuje…';
+  else if (r.data.busy) note = 'Pracuji…';
+  else if (r.data.last_error) note = r.data.last_error;
+  else if (avail) note = 'Nová verze je k dispozici.';
+  else if (r.data.last_check_unix) note = 'Server je aktuální.';
+  document.getElementById('update-msg').textContent = note;
+}
+async function checkUpdates(){
+  await api('/dashboard/api/update/check', {method:'POST', body:'{}'});
+  setTimeout(loadUpdate, 1500);
+}
+async function applyUpdate(){
+  if (!confirm('Stáhnout a nainstalovat novou verzi? Server se zálohuje a restartuje.')) return;
+  await api('/dashboard/api/update/apply', {method:'POST', body:'{}'});
+  setTimeout(loadUpdate, 1500);
+}
 loadStats(); setInterval(loadStats, 5000);
+loadUpdate(); setInterval(loadUpdate, 10000);
 </script>
 {% endblock %}

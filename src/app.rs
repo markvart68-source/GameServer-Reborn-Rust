@@ -51,6 +51,8 @@ pub struct AppState {
     /// Maintenance zámek: běžné požadavky drží read zámek,
     /// obnova zálohy write zámek, aby se data neměnila pod rukama.
     pub maintenance: Arc<tokio::sync::RwLock<()>>,
+    /// Stav autoupdateru pro dashboard (dostupná verze, chyby).
+    pub updater: crate::updater::SharedUpdater,
 }
 
 impl AppState {
@@ -62,7 +64,9 @@ impl AppState {
             config.max_backups,
             config.backup_interval_ms,
         ));
+        let updater = Arc::new(crate::updater::UpdaterState::new(&config));
         Self {
+            updater,
             config: Arc::new(config),
             db: Arc::new(db),
             sessions,

@@ -26,6 +26,9 @@ async fn main() -> anyhow::Result<()> {
 
     gameserver_reborn::logging::init(config.verbose);
 
+    // Úklid .old binárky po předchozí automatické aktualizaci.
+    gameserver_reborn::updater::cleanup_old_binary();
+
     // DLC složka musí existovat, aby do ní šlo rovnou nahrát DLC
     // soubory (originál ji nechával vytvořit ručně podle README).
     if config.serve_dlcs_locally
@@ -55,6 +58,11 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("neplatná adresa {}:{}", config.ip, config.listen_port))?;
     let state = AppState::new(config, db, sessions).with_config_path(config_path);
     spawn_backup_scheduler(state.clone());
+    gameserver_reborn::updater::spawn_startup_check(state.clone());
+    // Kanál, kterým updater po instalaci vyžádá graceful shutdown;
+    // novou binárku pak spustí kód níže po ukončení serveru.
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    gameserver_reborn::updater::register_shutdown(shutdown_tx);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -62,10 +70,21 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "server naslouchá");
 
     axum::serve(listener, tower::make::Shared::new(service(state)))
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(shutdown_rx))
         .await
         .context("HTTP server skončil chybou")?;
     tracing::info!("server ukončen");
+
+    // Restart po automatické aktualizaci: spusť novou binárku
+    // se stejnými argumenty (port je už uvolněný).
+    if let Some(exe) = gameserver_reborn::updater::take_pending_restart() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        tracing::info!(exe = %exe.display(), "spouštím aktualizovanou verzi serveru");
+        std::process::Command::new(&exe)
+            .args(&args)
+            .spawn()
+            .with_context(|| format!("nelze spustit aktualizovanou binárku {}", exe.display()))?;
+    }
     Ok(())
 }
 
@@ -82,7 +101,15 @@ fn spawn_session_cleanup(sessions: Arc<SessionManager>) {
     });
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(mut update_shutdown: tokio::sync::watch::Receiver<bool>) {
+    let update = async move {
+        // true = updater nainstaloval novou verzi a chce restart.
+        while !*update_shutdown.borrow() {
+            if update_shutdown.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    };
     let ctrl_c = async {
         tokio::signal::ctrl_c()
             .await
@@ -102,6 +129,7 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => tracing::info!("přijat Ctrl-C, ukončuji"),
         () = terminate => tracing::info!("přijat SIGTERM, ukončuji"),
+        () = update => tracing::info!("restart po aktualizaci, ukončuji"),
     }
 }
 

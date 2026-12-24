@@ -43,3 +43,17 @@ backup_interval_ms = 21600000
 max_backups = 10
 # /metrics jen pro admina (hlavička x-admin-key); false = veřejné jako originál.
 metrics_require_admin = true
+# Autoupdater: kontrola nové verze na GitHubu proběhne jen jednou
+# po spuštění serveru (ne periodicky za běhu).
+#   "off"   = nekontrolovat
+#   "check" = jen upozornit v logu a dashboardu (výchozí)
+#   "auto"  = stáhnout, ověřit SHA256, zálohovat data, nahradit
+#             binárku a restartovat server
+auto_update = "check"
+# Kanál: "stable" = jen stabilní release, "alpha" = i pre-release.
+update_channel = "stable"
+# Repozitář s aktualizacemi je pevně daný v kódu a nejde změnit.
+# Pro soukromý repozitář je potřeba GitHub token s právem číst
+# releasy (fine-grained PAT, Contents: read). Lze zadat i přes
+# proměnnou prostředí GSR_GITHUB_TOKEN.
+github_token = ""

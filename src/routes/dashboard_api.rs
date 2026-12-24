@@ -744,7 +744,13 @@ async fn logs_clear(State(state): State<AppState>, headers: HeaderMap) -> Respon
 
 // --- Config ---
 
-const SECRET_CONFIG_FIELDS: [&str; 4] = ["admin_key", "jwt_secret", "tsto_api_key", "smtp_pass"];
+const SECRET_CONFIG_FIELDS: [&str; 5] = [
+    "admin_key",
+    "jwt_secret",
+    "tsto_api_key",
+    "smtp_pass",
+    "github_token",
+];
 
 async fn config_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !is_admin(&state, &headers) {
@@ -833,6 +839,46 @@ async fn config_restart(State(state): State<AppState>, headers: HeaderMap) -> Re
         }
     });
     (StatusCode::OK, "Restarting server").into_response()
+}
+
+// --- Autoupdater (admin) ---
+
+async fn update_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    axum::Json(serde_json::to_value(state.updater.snapshot()).unwrap_or_else(|_| json!({})))
+        .into_response()
+}
+
+/// Ruční kontrola aktualizací (běží na pozadí, stav přes /update/status).
+async fn update_check(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    tokio::spawn(async move {
+        crate::updater::check(&state, false).await;
+    });
+    (
+        StatusCode::ACCEPTED,
+        axum::Json(json!({"message": "Checking for updates"})),
+    )
+        .into_response()
+}
+
+/// Ruční instalace nejnovější verze + restart (běží na pozadí).
+async fn update_apply(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !is_admin(&state, &headers) {
+        return admin_unauthorized();
+    }
+    tokio::spawn(async move {
+        crate::updater::install_latest(&state).await;
+    });
+    (
+        StatusCode::ACCEPTED,
+        axum::Json(json!({"message": "Installing update, server will restart"})),
+    )
+        .into_response()
 }
 
 // --- Friends (userToken cookie) ---
@@ -1333,6 +1379,9 @@ pub fn router() -> Router<AppState> {
         .route("/config/get", get(config_get))
         .route("/config/update", post(config_update))
         .route("/config/restart", post(config_restart))
+        .route("/update/status", get(update_status))
+        .route("/update/check", post(update_check))
+        .route("/update/apply", post(update_apply))
         .route("/friends/debug/all-users", get(friends_debug_all_users))
         .route("/friends/search", post(friends_search))
         .route("/friends/send-request", post(friends_send_request))

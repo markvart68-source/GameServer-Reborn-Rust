@@ -9,6 +9,68 @@ use std::path::{Path, PathBuf};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
+/// Režim automatických aktualizací z GitHubu (viz `updater`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoUpdateMode {
+    /// Nekontrolovat vůbec.
+    Off,
+    /// Jen kontrolovat a upozornit (log + dashboard), nic nestahovat.
+    Check,
+    /// Stáhnout, ověřit, zálohovat, nahradit binárku a restartovat.
+    Auto,
+}
+
+impl std::str::FromStr for AutoUpdateMode {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "off" => Ok(Self::Off),
+            "check" => Ok(Self::Check),
+            "auto" => Ok(Self::Auto),
+            other => Err(format!("neznámý auto_update režim {other:?}")),
+        }
+    }
+}
+
+impl AutoUpdateMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Check => "check",
+            Self::Auto => "auto",
+        }
+    }
+}
+
+/// Kanál aktualizací: jen stabilní release, nebo i pre-release (alpha/beta/rc).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    Stable,
+    Alpha,
+}
+
+impl std::str::FromStr for UpdateChannel {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "stable" => Ok(Self::Stable),
+            "alpha" => Ok(Self::Alpha),
+            other => Err(format!("neznámý update_channel {other:?}")),
+        }
+    }
+}
+
+impl UpdateChannel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Alpha => "alpha",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -60,6 +122,17 @@ pub struct Config {
     /// `/metrics` jen pro admina (originál ho měl veřejný;
     /// false vrací původní chování).
     pub metrics_require_admin: bool,
+    /// Autoupdater: "off" | "check" | "auto". Výchozí "check" –
+    /// server na novou verzi jen upozorní, sám se bez souhlasu
+    /// nerestartuje (viz README, sekce Autoupdater).
+    pub auto_update: AutoUpdateMode,
+    /// Kanál aktualizací: "stable" (jen stabilní) nebo
+    /// "alpha" (včetně pre-release).
+    pub update_channel: UpdateChannel,
+    /// GitHub token pro soukromý repozitář (čtení releasů).
+    /// Lze zadat i přes GSR_GITHUB_TOKEN; nikdy se neloguje
+    /// a v dashboardu se maskuje jako ostatní tajemství.
+    pub github_token: String,
 }
 
 impl Default for Config {
@@ -100,6 +173,9 @@ impl Default for Config {
             backup_interval_ms: 21_600_000,
             max_backups: 10,
             metrics_require_admin: true,
+            auto_update: AutoUpdateMode::Check,
+            update_channel: UpdateChannel::Stable,
+            github_token: String::new(),
         }
     }
 }
@@ -249,6 +325,15 @@ impl Config {
         }
         if let Ok(v) = std::env::var("GSR_METRICS_REQUIRE_ADMIN") {
             self.metrics_require_admin = parse_env("GSR_METRICS_REQUIRE_ADMIN", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_AUTO_UPDATE") {
+            self.auto_update = parse_env("GSR_AUTO_UPDATE", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_UPDATE_CHANNEL") {
+            self.update_channel = parse_env("GSR_UPDATE_CHANNEL", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_GITHUB_TOKEN") {
+            self.github_token = v;
         }
         Ok(())
     }
