@@ -45,6 +45,10 @@ fn user(mayhem_id: &str, user_id: i64, name: &str, email: &str, token: &str) -> 
 }
 
 fn fixture() -> Fixture {
+    fixture_with_https(false)
+}
+
+fn fixture_with_https(https_enabled: bool) -> Fixture {
     let dir = std::env::temp_dir().join(format!("gsr-dashboard-{}", uuid::Uuid::new_v4()));
     let data_dir = dir.join("data");
     let backup_dir = dir.join("backups");
@@ -63,6 +67,7 @@ fn fixture() -> Fixture {
         tsto_api_key: "test-tsto-key".to_owned(),
         smtp_pass: "test-smtp-pass".to_owned(),
         backup_directory: backup_dir.clone(),
+        https_enabled,
         ..Config::default()
     };
     let config_path = dir.join("config.toml");
@@ -210,6 +215,9 @@ async fn admin_cookie(app: &AppService) -> String {
     let set_cookie = response.set_cookie();
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
     assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
+    // Bez HTTPS nesmí být Secure, jinak by cookie přes
+    // lokální HTTP nefungovala (HTTPS varianta má vlastní test).
+    assert!(!set_cookie.contains("Secure"), "{set_cookie}");
     assert!(!set_cookie.contains(ADMIN_KEY), "cookie nesmí nést klíč");
     assert!(
         !set_cookie.contains(ADMIN_PASSWORD),
@@ -1916,4 +1924,51 @@ async fn town_import_validates_and_backs_up_original() {
         response.text()
     );
     assert_eq!(std::fs::read(&land_path).unwrap(), new_town);
+}
+
+#[tokio::test]
+async fn https_enabled_marks_dashboard_cookies_secure() {
+    // Se zapnutým HTTPS dostanou admin i user cookies
+    // příznak Secure; routy samotné se nemění.
+    let fx = fixture_with_https(true);
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/dashboard/setup",
+        &[],
+        json!({
+            "email": ADMIN_EMAIL,
+            "password": ADMIN_PASSWORD,
+            "password_confirm": ADMIN_PASSWORD
+        }),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let set_cookie = response.set_cookie();
+    assert!(set_cookie.contains("; Secure"), "{set_cookie}");
+    assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+
+    let response = call_json(
+        &fx.app,
+        "POST",
+        "/userdash/api/login",
+        &[],
+        json!({"email": "homer@example.test", "code": "12345"}),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert!(
+        response.set_cookie().contains("; Secure"),
+        "{}",
+        response.set_cookie()
+    );
+
+    // Logout cookie se maže se stejným příznakem.
+    let response = call(&fx.app, "POST", "/dashboard/logout", &[], Body::empty()).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert!(
+        response.set_cookie().contains("; Secure"),
+        "{}",
+        response.set_cookie()
+    );
 }

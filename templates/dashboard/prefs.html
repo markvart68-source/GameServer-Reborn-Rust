@@ -15,7 +15,7 @@
 </div>
 <script>
 function setDashPref(name, value){
-  document.cookie = name + '=' + value + '; Path=/; Max-Age=31536000; SameSite=Lax';
+  document.cookie = name + '=' + value + '; Path=/; Max-Age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
   try { localStorage.setItem(name, value); } catch(e) {}
   location.reload();
 }

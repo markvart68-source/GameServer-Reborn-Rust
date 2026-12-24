@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Volitelné HTTPS (výchozí vypnuto, HTTP pro herního klienta
+  beze změny): `https_enabled = true` přidá druhý TLS listener
+  (rustls) na `https_port` (výchozí 8443, musí se lišit od
+  `listen_port`) se stejnými routami, HTTP běží dál.
+  Certifikát a klíč v PEM přes `https_cert_path` /
+  `https_key_path` (i přes `GSR_HTTPS_*` prostředí); chybějící
+  nebo neplatný certifikát/klíč = srozumitelná chyba při
+  startu, žádný tichý fallback na HTTP. Cookies dashboardů
+  (`adminSession`, `adminPending2fa`, `userToken`) mají při
+  zapnutém HTTPS příznak `Secure`, bez HTTPS jako dosud.
+  V Dockeru stačí odkomentovat port 8443 a mount certifikátů
+  v `docker-compose.yml`.
+
 - Zálohy mimo server (volitelné, výchozí vypnuto):
   `backup_remote_type = "webdav"` nahraje po vytvoření lokální
   zálohy (ruční, automatická i pre-update) kopii `.zip` +

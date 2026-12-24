@@ -256,10 +256,12 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   znovu používá funkce z identity proxy Fáze 3. Když není zapnuté
   ani jedno, kód se neposílá ani nekontroluje jako v originálu –
   pro veřejný provoz proto SMTP nebo TSTO API zapni.
-- Cookies nemají příznak `Secure`, aby dashboard fungoval i lokálně
-  přes HTTP. Při veřejném provozu server postav za HTTPS
-  (reverse proxy) a `admin_key` drž v tajnosti; CORS zůstává
-  permisivní kvůli hernímu klientovi jako v originálu.
+- Cookies mají příznak `Secure` jen při zapnutém HTTPS
+  (`https_enabled`, viz sekce Volitelné HTTPS níže), aby
+  dashboard fungoval i lokálně přes HTTP. Při veřejném provozu
+  HTTPS zapni (nebo server postav za HTTPS reverse proxy)
+  a `admin_key` drž v tajnosti; CORS zůstává permisivní kvůli
+  hernímu klientovi jako v originálu.
 - Konfigurace v dashboardu používá snake_case klíče TOML
   konfigurace (originál měl camelCase JSON). `GET
   /dashboard/api/config/get` nikdy nevrací tajemství (`admin_key`,
@@ -556,11 +558,11 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   (připojení hry na tento server, login, načtení města) –
   ten zatím neproběhl, ověřené jsou jednotkové/integrační
   testy a smoke testy endpointů.
-- Pro veřejný provoz postav server za HTTPS reverse proxy
-  (cookies dashboardů nemají příznak `Secure`, aby fungovaly
-  i lokálně přes HTTP), `admin_key` drž v tajnosti a zapni
-  SMTP nebo TSTO API pro ověřovací kódy. CORS zůstává
-  permisivní kvůli hernímu klientovi jako v originálu.
+- Pro veřejný provoz zapni volitelné HTTPS (viz níže), nebo
+  server postav za HTTPS reverse proxy; `admin_key` drž
+  v tajnosti a zapni SMTP nebo TSTO API pro ověřovací kódy.
+  CORS zůstává permisivní kvůli hernímu klientovi jako
+  v originálu.
 - SMTP ani TSTO odeslání kódů není ověřené živě; bez obojího
   se kód neposílá ani nekontroluje jako v originálu.
 - Podpisový klíč id_token má výchozí veřejnou hodnotu
@@ -605,8 +607,47 @@ docker compose up -d --build
 - Stav: `docker compose ps` (healthcheck na `/health`),
   logy: `docker compose logs -f`.
 - **Aktualizace:** `git pull && docker compose up -d --build`.
-- Pro veřejný provoz dej před server HTTPS reverse proxy
-  (např. Caddy) a nastav SMTP/TSTO v `config.toml`.
+- Pro veřejný provoz zapni volitelné HTTPS (viz níže; v
+  `docker-compose.yml` odkomentuj port 8443 a mount certifikátů),
+  nebo dej před server HTTPS reverse proxy (např. Caddy), a
+  nastav SMTP/TSTO v `config.toml`.
+
+## Volitelné HTTPS
+
+Výchozí je jen HTTP na `listen_port` (4242), protože herní
+klient očekává HTTP – tak to zůstává, dokud HTTPS výslovně
+nezapneš. Se zapnutým HTTPS přibude **druhý listener** na
+`https_port` se stejnými routami (dashboard i API) a HTTP
+běží dál, takže zapnutí HTTPS hru nerozbije:
+
+```toml
+https_enabled = true
+https_port = 8443                 # musí se lišit od listen_port
+https_cert_path = "cert.pem"      # řetěz certifikátů v PEM (fullchain.pem)
+https_key_path = "key.pem"        # privátní klíč v PEM bez hesla (privkey.pem)
+```
+
+- Dashboard pak používej přes `https://<server>:8443/dashboard`.
+  Cookies dashboardů (`adminSession`, `adminPending2fa`,
+  `userToken`) mají při zapnutém HTTPS příznak `Secure`, takže
+  přes HTTP adresu prohlížeč přihlášení neudrží – to je záměr.
+- Certifikát si obstarej sám, např. Let's Encrypt (certbot)
+  pro svou doménu; server certifikáty sám nevydává ani
+  neobnovuje. Po obnově certifikátu server restartuj.
+  Self-signed certifikát funguje taky, prohlížeč na něj ale
+  bude varovat.
+- Chybějící nebo neplatný certifikát/klíč při zapnutém HTTPS
+  znamená **chybu při startu** se srozumitelnou hláškou –
+  server nenastartuje vůbec, žádný tichý fallback na HTTP.
+- Klíč drž v tajnosti a mimo zálohy dat (`data/`); cesty lze
+  zadat i přes prostředí `GSR_HTTPS_ENABLED`, `GSR_HTTPS_PORT`,
+  `GSR_HTTPS_CERT_PATH`, `GSR_HTTPS_KEY_PATH`. Změna platí po
+  restartu. TLS běží přes rustls (HTTP/1.1); autoupdater,
+  dashboard i Docker fungují dál jako dosud.
+- V Dockeru odkomentuj v `docker-compose.yml` port `8443`
+  a mount složky s certifikáty a cesty v `config.toml` nastav
+  na mountnuté soubory. Healthcheck dál kontroluje HTTP
+  `/health` uvnitř kontejneru.
 
 ## Autoupdater
 

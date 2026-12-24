@@ -113,6 +113,29 @@ pub struct Config {
     pub ip: String,
     pub listen_port: u16,
     pub proxy_port: u16,
+    /// Volitelné HTTPS (viz `tls`): false (výchozí) = jen HTTP
+    /// na `listen_port` jako dosud, protože herní klient
+    /// očekává HTTP. true = navíc druhý, TLS listener na
+    /// `https_port` se stejnými routami (dashboard i API);
+    /// HTTP listener běží dál, takže zapnutí HTTPS hru
+    /// nerozbije. Cookies dashboardů pak dostanou příznak
+    /// `Secure`, takže se do dashboardu přihlašuj přes HTTPS
+    /// adresu. Změna platí po restartu.
+    pub https_enabled: bool,
+    /// Port HTTPS listeneru (jen při `https_enabled`); musí
+    /// se lišit od `listen_port`, jinak server při startu
+    /// skončí s chybou. Výchozích 8443 nevyžaduje root/admin
+    /// práva jako 443.
+    pub https_port: u16,
+    /// Certifikát (řetěz) v PEM formátu pro HTTPS, např.
+    /// `fullchain.pem` z Let's Encrypt. Relativní cesta je
+    /// vůči pracovnímu adresáři serveru.
+    pub https_cert_path: PathBuf,
+    /// Privátní klíč v PEM formátu (PKCS#8/RSA/EC, bez
+    /// hesla) patřící k `https_cert_path`. Drž ho v tajnosti
+    /// a mimo zálohy dat; v config API se neukazuje obsah,
+    /// jen cesta.
+    pub https_key_path: PathBuf,
     pub data_directory: PathBuf,
     /// Adresář s herními JSON konfiguracemi (ClientConfig/GameplayConfig);
     /// v originálu pevně `configs/` relativně k pracovnímu adresáři.
@@ -245,6 +268,10 @@ impl Default for Config {
             ip: "0.0.0.0".to_owned(),
             listen_port: 4242,
             proxy_port: 8080,
+            https_enabled: false,
+            https_port: 8443,
+            https_cert_path: PathBuf::from("cert.pem"),
+            https_key_path: PathBuf::from("key.pem"),
             data_directory: PathBuf::from("data"),
             configs_directory: PathBuf::from("configs"),
             directions_directory: PathBuf::from("directions"),
@@ -395,6 +422,18 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_IP") {
             self.ip = v;
         }
+        if let Ok(v) = std::env::var("GSR_HTTPS_ENABLED") {
+            self.https_enabled = parse_env("GSR_HTTPS_ENABLED", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_HTTPS_PORT") {
+            self.https_port = parse_env("GSR_HTTPS_PORT", &v)?;
+        }
+        if let Ok(v) = std::env::var("GSR_HTTPS_CERT_PATH") {
+            self.https_cert_path = PathBuf::from(v);
+        }
+        if let Ok(v) = std::env::var("GSR_HTTPS_KEY_PATH") {
+            self.https_key_path = PathBuf::from(v);
+        }
         if let Ok(v) = std::env::var("GSR_DATA_DIRECTORY") {
             self.data_directory = PathBuf::from(v);
         }
@@ -528,6 +567,11 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.listen_port, 4242);
         assert_eq!(c.proxy_port, 8080);
+        // HTTPS je výchozí vypnuté (herní klient = HTTP).
+        assert!(!c.https_enabled);
+        assert_eq!(c.https_port, 8443);
+        assert_eq!(c.https_cert_path, PathBuf::from("cert.pem"));
+        assert_eq!(c.https_key_path, PathBuf::from("key.pem"));
         assert_eq!(c.starting_uid, 1_000_000_000_000);
         assert_eq!(c.starting_mid, "3042000000000000");
         assert_eq!(c.backup_interval_ms, 21_600_000);
@@ -574,6 +618,24 @@ mod tests {
         let second = Config::load_or_create(&path).unwrap();
         assert_eq!(first.admin_key, second.admin_key);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn https_config_parses_from_toml() {
+        let config: Config = toml::from_str(
+            "https_enabled = true\n\
+             https_port = 9443\n\
+             https_cert_path = \"tls/fullchain.pem\"\n\
+             https_key_path = \"tls/privkey.pem\"\n",
+        )
+        .unwrap();
+        assert!(config.https_enabled);
+        assert_eq!(config.https_port, 9443);
+        assert_eq!(config.https_cert_path, PathBuf::from("tls/fullchain.pem"));
+        assert_eq!(config.https_key_path, PathBuf::from("tls/privkey.pem"));
+        // Starý config bez HTTPS klíčů dál funguje (výchozí HTTP).
+        let old: Config = toml::from_str("listen_port = 4242\n").unwrap();
+        assert!(!old.https_enabled);
     }
 
     #[test]

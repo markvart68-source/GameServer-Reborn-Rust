@@ -6,6 +6,9 @@ services:
     restart: unless-stopped
     ports:
       - "4242:4242"
+      # Volitelné HTTPS (https_enabled v config.toml): odkomentuj
+      # port i mount certifikátů níže.
+      # - "8443:8443"
     environment:
       LISTEN_PORT: "4242"
     volumes:
@@ -20,6 +23,9 @@ services:
       # existovat před prvním spuštěním (viz README), jinak Docker
       # místo něj vytvoří složku.
       - ./config.toml:/app/config.toml
+      # Certifikáty pro HTTPS (jen čtení); cesty v config.toml pak
+      # nastav na /app/certs/fullchain.pem a /app/certs/privkey.pem.
+      # - ./certs:/app/certs:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4242/health"]
       interval: 30s

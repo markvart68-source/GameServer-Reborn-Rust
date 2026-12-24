@@ -76,6 +76,18 @@ pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
+/// Příznak `Secure` pro cookies dashboardů: jen při zapnutém
+/// HTTPS (`https_enabled`), jinak by cookie přes lokální HTTP
+/// nefungovala. Při HTTPS se proto do dashboardu přihlašuje
+/// přes HTTPS adresu; přes HTTP prohlížeč cookie nepošle.
+pub fn cookie_secure_suffix(state: &AppState) -> &'static str {
+    if state.config.https_enabled {
+        "; Secure"
+    } else {
+        ""
+    }
+}
+
 fn admin_key_matches(state: &AppState, candidate: &str) -> bool {
     !state.config.admin_key.is_empty()
         && constant_time_eq(candidate.as_bytes(), state.config.admin_key.as_bytes())
@@ -645,10 +657,11 @@ fn random_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn session_cookie(token: &str) -> String {
+fn session_cookie(state: &AppState, token: &str) -> String {
     format!(
-        "{ADMIN_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
-        ADMIN_SESSION_TTL.as_secs()
+        "{ADMIN_SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{}",
+        ADMIN_SESSION_TTL.as_secs(),
+        cookie_secure_suffix(state)
     )
 }
 
@@ -777,7 +790,7 @@ async fn setup(
                 let token = create_session(&state, &email);
                 (
                     StatusCode::OK,
-                    [(header::SET_COOKIE, session_cookie(&token))],
+                    [(header::SET_COOKIE, session_cookie(&state, &token))],
                     axum::Json(json!({ "ok": true })),
                 )
                     .into_response()
@@ -845,8 +858,9 @@ async fn login(
                 [(
                     header::SET_COOKIE,
                     format!(
-                        "{ADMIN_PENDING_COOKIE}={pending}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
-                        PENDING_2FA_TTL.as_secs()
+                        "{ADMIN_PENDING_COOKIE}={pending}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{}",
+                        PENDING_2FA_TTL.as_secs(),
+                        cookie_secure_suffix(&state)
                     ),
                 )],
                 axum::Json(json!({ "ok": true, "totp_required": true })),
@@ -858,7 +872,7 @@ async fn login(
         let token = create_session(&state, &email);
         (
             StatusCode::OK,
-            [(header::SET_COOKIE, session_cookie(&token))],
+            [(header::SET_COOKIE, session_cookie(&state, &token))],
             axum::Json(json!({ "ok": true, "totp_required": false })),
         )
             .into_response()
@@ -955,13 +969,18 @@ async fn login_totp(
         let mut response_headers = HeaderMap::new();
         response_headers.append(
             header::SET_COOKIE,
-            session_cookie(&token).parse().expect("cookie hlavička"),
+            session_cookie(&state, &token)
+                .parse()
+                .expect("cookie hlavička"),
         );
         response_headers.append(
             header::SET_COOKIE,
-            format!("{ADMIN_PENDING_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
-                .parse()
-                .expect("cookie hlavička"),
+            format!(
+                "{ADMIN_PENDING_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}",
+                cookie_secure_suffix(&state)
+            )
+            .parse()
+            .expect("cookie hlavička"),
         );
         (
             StatusCode::OK,
@@ -989,7 +1008,10 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
         StatusCode::OK,
         [(
             header::SET_COOKIE,
-            format!("{ADMIN_SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+            format!(
+                "{ADMIN_SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}",
+                cookie_secure_suffix(&state)
+            ),
         )],
         "Logged you out",
     )

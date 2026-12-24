@@ -24,7 +24,7 @@ use rand::RngExt;
 use serde_json::{Value, json};
 
 use super::common::blocking;
-use super::dashboard::cookie_value;
+use super::dashboard::{cookie_secure_suffix, cookie_value};
 use super::dashboard_api::{export_town_file, read_town_upload, write_town_file};
 use crate::app::AppState;
 use crate::db::UserRecord;
@@ -183,7 +183,8 @@ async fn login(State(state): State<AppState>, body: Bytes) -> Response {
             [(
                 header::SET_COOKIE,
                 format!(
-                    "userToken={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={USER_TOKEN_MAX_AGE}"
+                    "userToken={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={USER_TOKEN_MAX_AGE}{}",
+                    cookie_secure_suffix(&state)
                 ),
             )],
             "Logged you in",
@@ -193,12 +194,15 @@ async fn login(State(state): State<AppState>, body: Bytes) -> Response {
     .await
 }
 
-async fn logout() -> Response {
+async fn logout(State(state): State<AppState>) -> Response {
     (
         StatusCode::OK,
         [(
             header::SET_COOKIE,
-            "userToken=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_owned(),
+            format!(
+                "userToken=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}",
+                cookie_secure_suffix(&state)
+            ),
         )],
         "Logged you out",
     )
@@ -347,7 +351,10 @@ async fn delete_account(State(state): State<AppState>, headers: HeaderMap) -> Re
             StatusCode::OK,
             [(
                 header::SET_COOKIE,
-                "userToken=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_owned(),
+                format!(
+                    "userToken=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{}",
+                    cookie_secure_suffix(&state)
+                ),
             )],
             "Deleted user",
         )

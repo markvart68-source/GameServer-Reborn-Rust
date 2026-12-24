@@ -7,6 +7,24 @@ verbose = true
 ip = "0.0.0.0"
 listen_port = 4242
 proxy_port = 8080
+# Volitelné HTTPS (TLS): výchozí false = jen HTTP na listen_port
+# jako dosud (herní klient očekává HTTP). true = navíc druhý
+# listener na https_port se stejnými routami; HTTP běží dál,
+# takže hra se zapnutím HTTPS nerozbije. Cookies dashboardů pak
+# mají příznak Secure – do dashboardu se přihlašuj přes HTTPS
+# adresu (https://<server>:8443/dashboard). Změna platí po
+# restartu; chybějící/neplatný certifikát = chyba při startu,
+# žádný tichý fallback na HTTP.
+https_enabled = false
+# Port HTTPS listeneru; musí se lišit od listen_port.
+https_port = 8443
+# Certifikát (řetěz) a privátní klíč v PEM formátu, např.
+# fullchain.pem + privkey.pem z Let's Encrypt (klíč bez hesla).
+# Relativní cesty jsou vůči pracovnímu adresáři serveru.
+# Lze zadat i přes prostředí GSR_HTTPS_ENABLED / GSR_HTTPS_PORT /
+# GSR_HTTPS_CERT_PATH / GSR_HTTPS_KEY_PATH.
+https_cert_path = "cert.pem"
+https_key_path = "key.pem"
 data_directory = "data"
 configs_directory = "configs"
 directions_directory = "directions"

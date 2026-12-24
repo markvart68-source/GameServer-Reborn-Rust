@@ -26,6 +26,12 @@ async fn main() -> anyhow::Result<()> {
 
     gameserver_reborn::logging::init(config.verbose);
 
+    // HTTPS se ověří hned na začátku: chybný/chybějící
+    // certifikát při zapnutém https_enabled znamená chybu
+    // startu, ne tichý běh jen přes HTTP.
+    let https_config = gameserver_reborn::tls::https_server_config(&config)
+        .context("HTTPS konfigurace (https_enabled/https_cert_path/https_key_path)")?;
+
     // Úklid .old binárky po předchozí automatické aktualizaci.
     gameserver_reborn::updater::cleanup_old_binary();
 
@@ -82,17 +88,54 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("nelze naslouchat na {addr}"))?;
+    // HTTPS listener se binduje ještě před spuštěním HTTP,
+    // aby při obsazeném https_port server nenastartoval napůl.
+    let https_listener = match &https_config {
+        Some(_) => {
+            let https_addr: SocketAddr = format!("{}:{}", state.config.ip, state.config.https_port)
+                .parse()
+                .with_context(|| {
+                    format!(
+                        "neplatná HTTPS adresa {}:{}",
+                        state.config.ip, state.config.https_port
+                    )
+                })?;
+            let listener = tokio::net::TcpListener::bind(https_addr)
+                .await
+                .with_context(|| format!("nelze naslouchat na HTTPS {https_addr}"))?;
+            tracing::info!(
+                addr = %https_addr,
+                "HTTPS server naslouchá (dashboard přes https://, HTTP pro hru běží dál)"
+            );
+            Some(listener)
+        }
+        None => None,
+    };
     tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "server naslouchá");
 
     // ConnectInfo: skutečná IP klienta pro rate limiting
     // (za proxy se bere x-forwarded-for, viz rate_limit).
-    axum::serve(
+    let app_service = service(state);
+    let http_server = axum::serve(
         listener,
-        axum::ServiceExt::into_make_service_with_connect_info::<SocketAddr>(service(state)),
+        axum::ServiceExt::into_make_service_with_connect_info::<SocketAddr>(app_service.clone()),
     )
-    .with_graceful_shutdown(shutdown_signal(shutdown_rx))
-    .await
-    .context("HTTP server skončil chybou")?;
+    .with_graceful_shutdown(shutdown_signal(shutdown_rx.clone()));
+    match (https_listener, https_config) {
+        (Some(https_listener), Some(https_config)) => {
+            let https_server = gameserver_reborn::tls::serve_https(
+                https_listener,
+                https_config,
+                app_service,
+                shutdown_signal(shutdown_rx),
+            );
+            tokio::try_join!(http_server, https_server)
+                .context("HTTP/HTTPS server skončil chybou")?;
+        }
+        _ => {
+            http_server.await.context("HTTP server skončil chybou")?;
+        }
+    }
     tracing::info!("server ukončen");
 
     // Restart po automatické aktualizaci: spusť novou binárku

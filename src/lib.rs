@@ -32,5 +32,6 @@ pub mod rewards;
 pub mod routes;
 pub mod session;
 pub mod stats;
+pub mod tls;
 pub mod tsto;
 pub mod updater;

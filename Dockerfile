@@ -51,6 +51,8 @@ RUN mkdir -p data backups dlc \
 
 USER gameserver
 EXPOSE 4242
+# 8443 jen při zapnutém volitelném HTTPS (https_enabled).
+EXPOSE 8443
 ENV LISTEN_PORT=4242
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
