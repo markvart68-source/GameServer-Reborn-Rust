@@ -292,3 +292,17 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
 - Directions JSON převzatý z originálu může při pushi na
   GitHub vyvolat upozornění secret scanningu (hodnota
   očekávaná herním klientem z veřejného originálu).
+
+## CI a vydávání
+
+- **CI** (`.github/workflows/ci.yml`): při každém pushi na `main`
+  a v pull requestech GitHub Actions spustí `cargo fmt --check`,
+  `cargo clippy --all-targets -- -D warnings` a `cargo test`.
+- **Release** (`.github/workflows/release.yml`): stačí vytvořit
+  a pushnout tag verze, např. `v0.1.0-alpha.3` (nebo tag vytvořit
+  v GitHub UI v sekci Releases → Draft a new release), a Actions
+  sám zkompiluje Windows i Ubuntu balíčky, spočítá `SHA256SUMS.txt`
+  a publikuje GitHub Release (tagy s `alpha`/`beta`/`rc` jako
+  pre-release, poznámky vezme ze sekce dané verze v `CHANGELOG.md`).
+  Před vydáním nezapomeň zvýšit verzi v `Cargo.toml`
+  a `launcher/Cargo.toml` a doplnit sekci do `CHANGELOG.md`.

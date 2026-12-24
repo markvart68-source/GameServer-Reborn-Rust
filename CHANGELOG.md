@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- GitHub Actions CI (fmt, clippy, testy při pushi na main a v PR)
+  a automatické release: po pushi tagu `v*` se sami zkompilují
+  Windows/Ubuntu balíčky a publikuje GitHub Release.
+
 ## v0.1.0-alpha.2 — 2026-12-24
 
 - Přidána složka `dlc/` do repozitáře i do obou balíčků (v alpha.1
