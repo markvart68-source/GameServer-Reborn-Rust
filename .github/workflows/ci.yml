@@ -17,15 +17,16 @@ jobs:
     name: fmt + clippy + test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Rust toolchain (stable, rustfmt, clippy)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: cargo fmt --check
         run: cargo fmt --check
@@ -49,13 +50,15 @@ jobs:
     name: Ubuntu balíček + ověření + smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Rust toolchain (stable)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: cargo build --release
         run: cargo build --release
@@ -89,7 +92,7 @@ jobs:
     name: docker build + smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build image
         run: docker build -t project-eden:ci .
@@ -118,3 +121,31 @@ jobs:
           echo "=== docker logs gsr ==="
           docker logs gsr || true
           docker rm -f gsr || true
+
+  # Bezpečnost závislostí: známé zranitelnosti (RUSTSEC), licence,
+  # zdroje a nepoužívané závislosti. Pravidla v deny.toml.
+  security:
+    name: audit + deny + machete
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Nainstalovat cargo-audit, cargo-deny, cargo-machete
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        with:
+          tool: cargo-audit,cargo-deny,cargo-machete
+
+      - name: cargo audit (server + launcher)
+        run: |
+          cargo audit
+          cargo audit --file launcher/Cargo.lock
+
+      - name: cargo deny check (server + launcher)
+        run: |
+          cargo deny check
+          cargo deny --manifest-path launcher/Cargo.toml check
+
+      - name: cargo machete (nepoužívané závislosti)
+        run: |
+          cargo machete
+          cargo machete launcher
