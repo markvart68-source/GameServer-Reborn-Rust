@@ -375,7 +375,7 @@ fn add_directory(
     options: SimpleFileOptions,
 ) -> Result<(), BackupError> {
     let mut entries: Vec<_> = std::fs::read_dir(source)?.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
         let path = entry.path();
         let name = entry.file_name();
@@ -452,7 +452,7 @@ fn extract_safely(zip_path: &Path, extract_dir: &Path) -> Result<(), BackupError
 fn entry_name(entry: &zip::read::ZipFile<'_, File>) -> String {
     entry
         .name()
-        .map(|name| name.into_owned())
+        .map(std::borrow::Cow::into_owned)
         .unwrap_or_else(|_| "<neplatný název>".to_owned())
 }
 

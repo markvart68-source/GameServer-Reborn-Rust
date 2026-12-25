@@ -512,7 +512,7 @@ async fn token(
 ) -> Response {
     let ip = client_ip(&headers, connect_info.as_ref().map(|ext| &ext.0));
     blocking(move || match query.get("grant_type").map(String::as_str) {
-        Some("authorization_code") | Some("add_authenticator") => {
+        Some("authorization_code" | "add_authenticator") => {
             let code = query.get("code").cloned().unwrap_or_default();
             match state.db.user_by_access_code(&code) {
                 Ok(Some(user)) => match login_gate(&state, &headers, &ip, &user, "connect_token") {

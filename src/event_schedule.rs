@@ -95,7 +95,7 @@ pub fn validate_schedule(
     now: i64,
 ) -> Result<String, String> {
     let name = name.trim();
-    if name.chars().count() > 100 || name.chars().any(|c| c.is_control()) {
+    if name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err("Název plánu smí mít nejvýš 100 znaků.".to_owned());
     }
     if lobby_time_ms <= 0 {

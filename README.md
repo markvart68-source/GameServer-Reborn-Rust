@@ -724,7 +724,10 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   (obsah archivu a smoke test rozbaleného serveru) a bezpečnostní
   kontroly závislostí (`cargo audit`, `cargo deny` dle `deny.toml`,
   `cargo machete`). Závislosti týdně aktualizuje Dependabot,
-  GitHub Actions jsou pinované na plné SHA.
+  GitHub Actions jsou pinované na plné SHA a verze Rustu je
+  pinovaná v `rust-toolchain.toml` (CI ji respektuje; Docker
+  image používá Rust z `rust:1-slim-trixie`). Clippy
+  `pedantic` + `nursery` běží v CI jen jako warn.
 - **Release** (`.github/workflows/release.yml`): stačí vytvořit
   a pushnout tag verze, např. `v0.1.0-alpha.14` (nebo tag vytvořit
   v GitHub UI v sekci Releases → Draft a new release), a Actions

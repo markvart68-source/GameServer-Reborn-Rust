@@ -165,7 +165,7 @@ pub fn qr_svg(uri: &str) -> Option<String> {
 pub fn normalize_recovery_code(code: &str) -> Zeroizing<String> {
     Zeroizing::new(
         code.chars()
-            .filter(|c| c.is_ascii_alphanumeric())
+            .filter(char::is_ascii_alphanumeric)
             .flat_map(char::to_uppercase)
             .collect(),
     )

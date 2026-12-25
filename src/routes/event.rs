@@ -134,11 +134,13 @@ async fn post_event(
             .and_then(|bytes| data::EventsMessage::decode(bytes.as_slice()).ok())
             .unwrap_or_default();
         // Údaje pro tracking akce přítele (modul 20) před přesunem.
-        let building_instance = event
-            .event_data
-            .as_ref()
-            .and_then(|d| d.building_instance_id)
-            .unwrap_or(0) as i64;
+        let building_instance = i64::from(
+            event
+                .event_data
+                .as_ref()
+                .and_then(|d| d.building_instance_id)
+                .unwrap_or(0),
+        );
         let action_type = event
             .event_type
             .clone()

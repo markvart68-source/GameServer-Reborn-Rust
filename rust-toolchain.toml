@@ -1,0 +1,8 @@
+# Pin stabilní verze Rustu pro reprodukovatelné buildy (lokálně i v CI).
+# Platí i pro launcher/ (podadresář). Aktualizovat vědomě, po ověření
+# fmt + clippy + testů; minimální podporovaná verze je rust-version
+# v Cargo.toml. Docker image soubor záměrně nekopíruje a používá Rust
+# z rust:1-slim-trixie (viz Dockerfile).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

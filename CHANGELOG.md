@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Dávka 3 – toolchain a kvalita kódu**: `rust-toolchain.toml`
+  pinuje Rust 1.100.1 pro lokální vývoj i CI (platí i pro
+  launcher; Docker image soubor nekopíruje a používá Rust
+  z `rust:1-slim-trixie`), tokio už nepoužívá features `full`,
+  jen reálně potřebné (`fs`, `io-util`, `macros`, `net`,
+  `rt-multi-thread`, `signal`, `sync`, `time`), a CI navíc
+  pouští clippy `pedantic` + `nursery` jen jako warn
+  (hlučné dokumentační linty povolené, CI neshodí).
+  Triviální pedantic nálezy opraveny, chování beze změny.
+
 - **Bezpečnostní dávka 2**: server i launcher mají
   `#![forbid(unsafe_code)]` (jediné unsafe `set_var` ve
   firewallu nahrazeno předáním `GSR_FIREWALL_DONE` jen

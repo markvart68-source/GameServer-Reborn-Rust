@@ -227,7 +227,7 @@ impl ConsoleHub {
             let mut inner = self
                 .inner
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let category = console_category(level, &text).to_owned();
             let line = ConsoleLine {
                 seq: inner.next_seq,
@@ -253,7 +253,7 @@ impl ConsoleHub {
         let inner = self
             .inner
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let snapshot = inner.lines.iter().cloned().collect();
         let rx = self.tx.subscribe();
         (snapshot, rx)

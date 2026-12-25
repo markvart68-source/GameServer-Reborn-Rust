@@ -356,10 +356,10 @@ pub fn cleanup_old_binary() {
         if old.exists() {
             match std::fs::remove_file(&old) {
                 Ok(()) => {
-                    tracing::info!(path = %old.display(), "odstraněna stará binárka po aktualizaci")
+                    tracing::info!(path = %old.display(), "odstraněna stará binárka po aktualizaci");
                 }
                 Err(err) => {
-                    tracing::debug!(%err, path = %old.display(), "starou binárku se nepodařilo odstranit")
+                    tracing::debug!(%err, path = %old.display(), "starou binárku se nepodařilo odstranit");
                 }
             }
         }

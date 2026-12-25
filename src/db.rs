@@ -939,7 +939,7 @@ impl Database {
                 building_instance,
                 action_type,
                 action_time,
-                is_building as i64
+                i64::from(is_building)
             ],
         )?;
         conn.execute(
@@ -1439,7 +1439,7 @@ impl Database {
                  banned_by = ?5, updated_at = ?6",
             params![
                 mayhem_id,
-                banned as i64,
+                i64::from(banned),
                 if banned { Some(reason) } else { None },
                 if banned { Some(now) } else { None },
                 if banned { Some(actor) } else { None },
@@ -1463,7 +1463,7 @@ impl Database {
              VALUES (?1, 0, NULL, NULL, NULL, ?2, ?3)
              ON CONFLICT(mayhem_id) DO UPDATE SET
                  whitelisted = ?2, updated_at = ?3",
-            params![mayhem_id, whitelisted as i64, now],
+            params![mayhem_id, i64::from(whitelisted), now],
         )?;
         self.player_access(mayhem_id)
     }
@@ -1757,7 +1757,7 @@ impl Database {
     ) -> Result<usize, DbError> {
         Ok(self.lock().execute(
             "UPDATE EventSchedule SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
-            params![enabled as i64, now, id],
+            params![i64::from(enabled), now, id],
         )?)
     }
 

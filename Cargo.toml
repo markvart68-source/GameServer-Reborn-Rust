@@ -41,7 +41,11 @@ tar = "0.4"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde_json = "1.0"
 thiserror = "2.0"
-tokio = { version = "1.55", features = ["full"] }
+# Jen features, které kód reálně používá (dřív "full"): runtime +
+# makra (main/test), síť, čas, signály, synchronizace, fs a io-util
+# (AsyncReadExt/AsyncWriteExt, split/duplex). Process/parking_lot
+# nepotřebujeme; závislosti si své features zapínají samy.
+tokio = { version = "1.55", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
 toml = "1.2"
 totp-rs = { version = "6.0", features = ["otpauth", "gen_secret"] }

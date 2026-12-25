@@ -37,7 +37,10 @@ async fn direction_by_package(
     AxumPath(platform): AxumPath<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if query.get("packageId").is_none_or(|value| value.is_empty()) {
+    if query
+        .get("packageId")
+        .is_none_or(std::string::String::is_empty)
+    {
         return (StatusCode::BAD_REQUEST, "Error 400: No packageId").into_response();
     }
     direction(state, platform).await
@@ -48,7 +51,10 @@ async fn direction_by_bundle(
     AxumPath(platform): AxumPath<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    if query.get("bundleId").is_none_or(|value| value.is_empty()) {
+    if query
+        .get("bundleId")
+        .is_none_or(std::string::String::is_empty)
+    {
         return (StatusCode::BAD_REQUEST, "Error 400: No bundleId").into_response();
     }
     direction(state, platform).await

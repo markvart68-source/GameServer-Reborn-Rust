@@ -752,8 +752,11 @@ nothing extra needs to be installed.
   the Ubuntu package (archive contents and a smoke test of the
   unpacked server), plus dependency security checks
   (`cargo audit`, `cargo deny` per `deny.toml`, `cargo machete`).
-  Dependabot updates dependencies weekly and GitHub Actions are
-  pinned to full SHAs.
+  Dependabot updates dependencies weekly, GitHub Actions are
+  pinned to full SHAs, and the Rust version is pinned in
+  `rust-toolchain.toml` (respected by CI; the Docker image uses
+  the Rust from `rust:1-slim-trixie`). Clippy `pedantic` +
+  `nursery` runs in CI as warn-only.
 - **Release** (`.github/workflows/release.yml`): just create and
   push a version tag, e.g. `v0.1.0-alpha.14` (or create the tag in
   the GitHub UI under Releases → Draft a new release), and Actions
