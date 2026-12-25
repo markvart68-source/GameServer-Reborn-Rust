@@ -36,6 +36,55 @@ jobs:
       - name: cargo test
         run: cargo test
 
+      # Levný regresní test ověření balíčků (syntetické archivy vč.
+      # alpha.9 bugu s přepisujícími se exe), bez buildu navíc.
+      - name: Self-test ověření balíčku
+        run: python3 .github/scripts/verify_package.py --self-test
+
+  # Ubuntu balíček sestavený a ověřený stejně jako v release workflow,
+  # aby se chyba v balení chytla před tagem, ne až při vydání.
+  # Windows balíček se ověřuje až v release (build serveru i launcheru
+  # je drahý); logiku ověření vč. Windows manifestu kryje self-test výše.
+  package:
+    name: Ubuntu balíček + ověření + smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --release
+        run: cargo build --release
+
+      - name: Zabalit balíček (jako release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package/configs package/directions package/dlc package/data package/deploy
+          cp target/release/project-eden-server package/
+          chmod +x package/project-eden-server
+          cp start-ubuntu.sh setup-ubuntu.sh package/
+          chmod +x package/start-ubuntu.sh package/setup-ubuntu.sh
+          cp deploy/project-eden.service package/deploy/
+          cp -r configs/. package/configs/
+          cp -r directions/. package/directions/
+          cp dlc/README.txt package/dlc/
+          cp data/README.txt package/data/
+          cp config.example.toml README.md CHANGELOG.md LICENSE package/
+          tar -czf "Project-Eden-ci-ubuntu-x64.tar.gz" -C package .
+          ls -lh "Project-Eden-ci-ubuntu-x64.tar.gz"
+
+      - name: Ověřit balíček (obsah + smoke test)
+        shell: bash
+        run: |
+          python3 .github/scripts/verify_package.py \
+            "Project-Eden-ci-ubuntu-x64.tar.gz" \
+            --platform ubuntu --smoke --port 14242
+
   docker:
     name: docker build + smoke test
     runs-on: ubuntu-latest

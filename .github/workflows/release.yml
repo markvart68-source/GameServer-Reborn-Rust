@@ -56,6 +56,15 @@ jobs:
           tar -czf "Project-Eden-${TAG}-ubuntu-x64.tar.gz" -C package .
           ls -lh "Project-Eden-${TAG}-ubuntu-x64.tar.gz"
 
+      # Obsah archivu (vč. case-insensitive duplicit) + smoke test
+      # rozbaleného balíčku; při chybě job selže a nic se nenahraje.
+      - name: Ověřit balíček (obsah + smoke test)
+        shell: bash
+        run: |
+          python3 .github/scripts/verify_package.py \
+            "Project-Eden-${TAG}-ubuntu-x64.tar.gz" \
+            --platform ubuntu --smoke --port 14242
+
       - uses: actions/upload-artifact@v4
         with:
           name: ubuntu-package
@@ -97,6 +106,15 @@ jobs:
           Copy-Item config.example.toml, README.md, CHANGELOG.md, LICENSE package/
           Compress-Archive -Path package/* -DestinationPath "Project-Eden-$env:TAG-windows-x64.zip"
           Get-Item "Project-Eden-$env:TAG-windows-x64.zip"
+
+      # Obsah archivu (vč. case-insensitive duplicit – bug z alpha.9,
+      # kdy se launcher a server přepisovaly) + smoke test rozbaleného
+      # balíčku; při chybě job selže a nic se nenahraje.
+      - name: Ověřit balíček (obsah + smoke test)
+        shell: pwsh
+        run: |
+          python .github/scripts/verify_package.py "Project-Eden-$env:TAG-windows-x64.zip" --platform windows --smoke --port 14243
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
         with:
