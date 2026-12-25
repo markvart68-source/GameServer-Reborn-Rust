@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.0-alpha.14 — 2026-12-25
+
 - **Kontrola integrity při startu**: po startu na pozadí
   ověří databázi (`PRAGMA integrity_check`, samostatné
   read-only spojení) a parsovatelnost town souborů

@@ -7,21 +7,21 @@ jmenoval **GameServer-Reborn-Rust** a je vlastní verzí projektu [StormFusions/
 (soukromý server pro The Simpsons™: Tapped Out) přepsaná do **Rustu bez Node.js**.
 Původní projekt i tato verze jsou pod licencí **GPL-3.0** (viz `LICENSE`).
 
-## Alpha release v0.1.0-alpha.13
+## Alpha release v0.1.0-alpha.14
 
 Aktuální alpha verze (24. 12. 2026) je zkompilovaná a zabalená pro Windows
 i Ubuntu, bez nutnosti instalovat Rust:
 
-- `Project-Eden-v0.1.0-alpha.13-windows-x64.zip` – rozbal a dvojklik
+- `Project-Eden-v0.1.0-alpha.14-windows-x64.zip` – rozbal a dvojklik
   na `Project-Eden.exe` (spouštěč s ikonou čokoládového donutu;
   samotný server je `project-eden-server.exe`),
   dashboard se otevře v prohlížeči.
-- `Project-Eden-v0.1.0-alpha.13-ubuntu-x64.tar.gz` – rozbal a spusť
+- `Project-Eden-v0.1.0-alpha.14-ubuntu-x64.tar.gz` – rozbal a spusť
   `./start-ubuntu.sh`.
 - `SHA256SUMS.txt` – kontrolní součty balíčků.
 
 Balíčky najdeš v sekci **Releases** tohoto repozitáře:
-[v0.1.0-alpha.13](https://github.com/markvart68-source/Project-Eden/releases/tag/v0.1.0-alpha.13). Co alpha obsahuje
+[v0.1.0-alpha.14](https://github.com/markvart68-source/Project-Eden/releases/tag/v0.1.0-alpha.14). Co alpha obsahuje
 a známá omezení popisuje [CHANGELOG.md](CHANGELOG.md). Pozor: zatím bez
 end-to-end testu s herním klientem a odesílání ověřovacích kódů přes
 SMTP/TSTO není ověřené živě.
@@ -715,7 +715,7 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   self-test ověření balíčků a sestaví + ověří Ubuntu balíček
   (obsah archivu a smoke test rozbaleného serveru).
 - **Release** (`.github/workflows/release.yml`): stačí vytvořit
-  a pushnout tag verze, např. `v0.1.0-alpha.13` (nebo tag vytvořit
+  a pushnout tag verze, např. `v0.1.0-alpha.14` (nebo tag vytvořit
   v GitHub UI v sekci Releases → Draft a new release), a Actions
   sám zkompiluje Windows i Ubuntu balíčky, oba ověří skriptem
   `.github/scripts/verify_package.py` (očekávané soubory vč.
