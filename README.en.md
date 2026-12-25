@@ -9,21 +9,21 @@ originally called **GameServer-Reborn-Rust** and is a custom version of
 without Node.js**. Both the original project and this version are
 licensed under **GPL-3.0** (see `LICENSE`).
 
-## Alpha release v0.1.0-alpha.12
+## Alpha release v0.1.0-alpha.13
 
 The current alpha version (24 Dec 2026) is compiled and packaged for
 Windows and Ubuntu, with no need to install Rust:
 
-- `Project-Eden-v0.1.0-alpha.12-windows-x64.zip` – unzip and
+- `Project-Eden-v0.1.0-alpha.13-windows-x64.zip` – unzip and
   double-click `Project-Eden.exe` (the launcher with the chocolate
   donut icon; the server itself is `project-eden-server.exe`);
   the dashboard opens in your browser.
-- `Project-Eden-v0.1.0-alpha.12-ubuntu-x64.tar.gz` – unzip and run
+- `Project-Eden-v0.1.0-alpha.13-ubuntu-x64.tar.gz` – unzip and run
   `./start-ubuntu.sh`.
 - `SHA256SUMS.txt` – package checksums.
 
 The packages are in the **Releases** section of this repository:
-[v0.1.0-alpha.12](https://github.com/markvart68-source/Project-Eden/releases/tag/v0.1.0-alpha.12).
+[v0.1.0-alpha.13](https://github.com/markvart68-source/Project-Eden/releases/tag/v0.1.0-alpha.13).
 What the alpha contains and its known limitations are described in
 [CHANGELOG.md](CHANGELOG.md) (in Czech). Note: there has been no
 end-to-end test with the game client yet, and sending verification
@@ -732,7 +732,7 @@ nothing extra needs to be installed.
   the Ubuntu package (archive contents and a smoke test of the
   unpacked server).
 - **Release** (`.github/workflows/release.yml`): just create and
-  push a version tag, e.g. `v0.1.0-alpha.12` (or create the tag in
+  push a version tag, e.g. `v0.1.0-alpha.13` (or create the tag in
   the GitHub UI under Releases → Draft a new release), and Actions
   compiles the Windows and Ubuntu packages itself, verifies both
   with `.github/scripts/verify_package.py` (expected files incl.

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.13 — 2026-12-25
 
 - **Oprava Docker buildu**: Dockerfile nově kopíruje
   `launcher/assets/donut.ico.b64`, kterou server `build.rs` od
