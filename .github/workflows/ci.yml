@@ -19,10 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Rust toolchain (stable, rustfmt, clippy)
+      - name: Rust toolchain (pin z rust-toolchain.toml, rustfmt, clippy)
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
           components: rustfmt, clippy
 
       - name: Cache cargo
@@ -33,6 +32,30 @@ jobs:
 
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
+
+      # Pedantic/nursery jen jako signál (warn), CI neshodí.
+      # Hlučné dokumentační a stylové linty jsou povolené, aby
+      # výstup zůstal použitelný; zbytek se čistí postupně.
+      - name: cargo clippy pedantic + nursery (jen warn)
+        continue-on-error: true
+        run: >
+          cargo clippy --all-targets --
+          -W clippy::pedantic -W clippy::nursery
+          -A clippy::doc-markdown
+          -A clippy::must-use-candidate
+          -A clippy::missing-errors-doc
+          -A clippy::missing-panics-doc
+          -A clippy::too-long-first-doc-paragraph
+          -A clippy::derive-partial-eq-without-eq
+          -A clippy::missing-const-for-fn
+          -A clippy::significant-drop-tightening
+          -A clippy::too-many-lines
+          -A clippy::similar-names
+          -A clippy::struct-excessive-bools
+          -A clippy::cast-possible-truncation
+          -A clippy::cast-possible-wrap
+          -A clippy::cast-precision-loss
+          -A clippy::cast-sign-loss
 
       - name: cargo test
         run: cargo test
@@ -52,10 +75,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Rust toolchain (stable)
+      - name: Rust toolchain (pin z rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
