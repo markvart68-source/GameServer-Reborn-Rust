@@ -288,6 +288,13 @@ pub struct Config {
     /// klíče `discord_app_id` a `discord_presence_text`
     /// v configu se ignorují.
     pub discord_presence_enabled: bool,
+    /// Kontrola integrity při startu: true (výchozí) = po
+    /// startu na pozadí ověří databázi (`PRAGMA
+    /// integrity_check`) a parsovatelnost town souborů
+    /// (`data/<mayhemId>/*.land`), výsledek zaloguje do
+    /// konzole. Start neblokuje, nic nemaže ani neopravuje
+    /// a server kvůli nálezu nespadne. false = nekontrolovat.
+    pub integrity_check_on_start: bool,
 }
 
 impl Default for Config {
@@ -354,6 +361,7 @@ impl Default for Config {
             backup_remote_directory: String::new(),
             backup_alert_email: String::new(),
             discord_presence_enabled: false,
+            integrity_check_on_start: true,
         }
     }
 }
@@ -584,6 +592,9 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_DISCORD_PRESENCE_ENABLED") {
             self.discord_presence_enabled = parse_env("GSR_DISCORD_PRESENCE_ENABLED", &v)?;
         }
+        if let Ok(v) = std::env::var("GSR_INTEGRITY_CHECK_ON_START") {
+            self.integrity_check_on_start = parse_env("GSR_INTEGRITY_CHECK_ON_START", &v)?;
+        }
         Ok(())
     }
 }
@@ -632,6 +643,7 @@ mod tests {
         assert!(c.backup_remote_password.is_empty());
         assert!(c.backup_alert_email.is_empty());
         assert!(!c.discord_presence_enabled);
+        assert!(c.integrity_check_on_start);
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 

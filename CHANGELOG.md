@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Kontrola integrity při startu**: po startu na pozadí
+  ověří databázi (`PRAGMA integrity_check`, samostatné
+  read-only spojení) a parsovatelnost town souborů
+  `data/<mayhemId>/*.land`; výsledek v barevné konzoli
+  (OK zeleně, poškozené město žlutě, problém databáze
+  červeně). Start neblokuje, nic nemaže/neopravuje, server
+  kvůli nálezu nespadne. Vypnutí:
+  `integrity_check_on_start = false` /
+  `GSR_INTEGRITY_CHECK_ON_START=false`.
+
 ## v0.1.0-alpha.13 — 2026-12-25
 
 - **Oprava Docker buildu**: Dockerfile nově kopíruje

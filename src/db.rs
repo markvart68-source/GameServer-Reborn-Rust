@@ -201,6 +201,32 @@ impl Database {
             .query_row("SELECT COUNT(*) FROM UserData", [], |row| row.get(0))?)
     }
 
+    /// `PRAGMA integrity_check` – řádky výsledku, `["ok"]` =
+    /// databáze v pořádku. Běží na samostatném read-only
+    /// spojení, aby dlouhá kontrola velké databáze nedržela
+    /// zámek hlavního spojení a neblokovala provoz; jen
+    /// databáze v paměti (testy) použije hlavní spojení.
+    pub fn integrity_check(&self) -> Result<Vec<String>, DbError> {
+        fn run(conn: &Connection) -> Result<Vec<String>, DbError> {
+            let mut stmt = conn.prepare("PRAGMA integrity_check")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            let mut messages = Vec::new();
+            for row in rows {
+                messages.push(row?);
+            }
+            Ok(messages)
+        }
+        match &self.path {
+            Some(path) => {
+                let conn =
+                    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                conn.busy_timeout(std::time::Duration::from_millis(5_000))?;
+                run(&conn)
+            }
+            None => run(&self.lock()),
+        }
+    }
+
     pub fn insert_user(&self, user: &UserRecord) -> Result<(), DbError> {
         // CreatedAt (unix sekundy) se plní při vzniku účtu pro
         // statistiky nových účtů; není součástí UserRecord.

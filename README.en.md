@@ -686,6 +686,17 @@ nothing extra needs to be installed.
   need not be in `config.toml`. Live sending is not verified (no
   SMTP credentials available); the template and address validation
   are tested.
+- **Integrity check on startup:** after startup, in the
+  background (it does not block listening), the server
+  verifies the database with `PRAGMA integrity_check` and
+  that every town file `data/<mayhemId>/*.land` parses as a
+  protobuf `LandMessage`. The result is logged to the
+  console: OK in green, a corrupt town in yellow (with its
+  path), a database problem in red, with a count summary.
+  Nothing is deleted or auto-repaired and a finding never
+  stops the server. Turn it off with
+  `integrity_check_on_start = false` (or
+  `GSR_INTEGRITY_CHECK_ON_START=false`).
 - **Metrics (module 27):** `GET /metrics` in Prometheus format via
   metrics + metrics-exporter-prometheus. Names and labels as in
   the original's prom-client: `http_requests_total`,

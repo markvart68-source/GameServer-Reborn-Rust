@@ -660,6 +660,16 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   nemusí být v `config.toml`. Živé odeslání není ověřené
   (chybí SMTP přístupové údaje), šablona a validace adres
   jsou testované.
+- **Kontrola integrity při startu:** po startu na pozadí
+  (listening neblokuje) ověří databázi přes
+  `PRAGMA integrity_check` a parsovatelnost všech town
+  souborů `data/<mayhemId>/*.land` jako protobuf
+  `LandMessage`. Výsledek v konzoli: OK zeleně, poškozené
+  město žlutě (s cestou), problém databáze červeně; souhrn
+  počtů na konci. Nic se nemaže ani automaticky neopravuje
+  a server kvůli nálezu nespadne. Vypnout jde volbou
+  `integrity_check_on_start = false` (nebo
+  `GSR_INTEGRITY_CHECK_ON_START=false`).
 - **Metriky (modul 27):** `GET /metrics` ve formátu
   Prometheus přes metrics + metrics-exporter-prometheus.
   Názvy a labely jako prom-client originálu:

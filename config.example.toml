@@ -270,3 +270,17 @@ avatars_enabled = true
 # EN: project (hardcoded); this is the only switch. The old
 # EN: discord_app_id and discord_presence_text keys are ignored.
 discord_presence_enabled = false
+# Kontrola integrity při startu: true (výchozí) = po startu na
+# pozadí ověří databázi (PRAGMA integrity_check) a parsovatelnost
+# town souborů (data/<mayhemId>/*.land), výsledek zaloguje do
+# konzole (OK zeleně, poškozené město žlutě, problém databáze
+# červeně). Start neblokuje, nic nemaže ani neopravuje a server
+# kvůli nálezu nespadne. false = nekontrolovat.
+# EN: Integrity check on startup: true (default) verifies the
+# EN: database (PRAGMA integrity_check) and that town files
+# EN: (data/<mayhemId>/*.land) parse, in the background after
+# EN: startup; the result is logged to the console (OK green,
+# EN: corrupt town yellow, database problem red). It does not
+# EN: block startup, delete or repair anything, and never stops
+# EN: the server. false = do not check.
+integrity_check_on_start = true

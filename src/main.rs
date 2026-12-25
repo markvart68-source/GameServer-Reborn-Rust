@@ -95,6 +95,13 @@ async fn main() -> anyhow::Result<()> {
     // Volitelný Discord Rich Presence (výchozí vypnutý; běží
     // v pozadí a jeho selhání server nikdy neovlivní).
     project_eden::discord_presence::spawn(state.clone());
+    // Kontrola integrity databáze a town souborů na pozadí;
+    // listening neblokuje a nález server neshodí (jen log).
+    project_eden::integrity::spawn(
+        Arc::clone(&state.db),
+        state.config.data_directory.clone(),
+        state.config.integrity_check_on_start,
+    );
     // Kanál, kterým updater po instalaci vyžádá graceful shutdown;
     // novou binárku pak spustí kód níže po ukončení serveru.
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
