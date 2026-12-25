@@ -282,6 +282,10 @@ def self_test() -> int:
 
 
 def main() -> int:
+    # Windows konzole (cp1252) neumí české znaky v hláškách.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, nargs="?")
     parser.add_argument("--self-test", action="store_true")
