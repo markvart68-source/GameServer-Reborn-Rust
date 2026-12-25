@@ -132,6 +132,12 @@ jobs:
     name: Publikovat GitHub Release
     needs: [build-ubuntu, build-windows]
     runs-on: ubuntu-latest
+    # id-token + attestations jen pro tento job (atestace původu
+    # balíčků níže); build joby mají jen contents: write z vrchu.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -143,13 +149,43 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # SBOM (CycloneDX JSON) závislostí serveru i launcheru jako
+      # assety release. cargo-cyclonedx není v taiki-e/install-action,
+      # proto cargo install s pinovanou verzí a --locked.
+      - name: Rust toolchain (pin z rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1 # shodné s rust-toolchain.toml, action jinak bere stable
+
+      - name: SBOM (cargo-cyclonedx)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install cargo-cyclonedx --locked --version 0.5.10
+          cargo cyclonedx --format json --override-filename sbom-server
+          cargo cyclonedx --format json --override-filename sbom-launcher \
+            --manifest-path launcher/Cargo.toml
+          mv sbom-server.json dist/sbom-server.cdx.json
+          mv launcher/sbom-launcher.json dist/sbom-launcher.cdx.json
+          ls -lh dist/sbom-*.cdx.json
+
       - name: SHA256SUMS.txt
         shell: bash
         run: |
           set -euo pipefail
           cd dist
-          sha256sum Project-Eden-*.zip Project-Eden-*.tar.gz > SHA256SUMS.txt
+          sha256sum Project-Eden-*.zip Project-Eden-*.tar.gz sbom-*.cdx.json > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      # Atestace původu balíčků i SBOM (Sigstore přes GitHub OIDC).
+      # Ověření: gh attestation verify <soubor> -R markvart68-source/Project-Eden
+      - name: Atestace původu balíčků
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Project-Eden-*.zip
+            dist/Project-Eden-*.tar.gz
+            dist/sbom-*.cdx.json
 
       - name: Poznámky k vydání z CHANGELOG
         shell: bash
