@@ -46,13 +46,13 @@ fn base64_decode(input: &str) -> Vec<u8> {
 }
 
 /// Číselná verze pro VERSIONINFO z CARGO_PKG_VERSION
-/// (0.1.0-alpha.14 -> 0,1,0,14).
+/// (0.1.0-alpha.15 -> 0,1,0,15).
 fn numeric_version(version: &str) -> String {
     let mut parts: Vec<String> = version
         .split(['.', '-'])
         .filter_map(|part| {
             part.chars()
-                .filter(|c| c.is_ascii_digit())
+                .filter(char::is_ascii_digit)
                 .collect::<String>()
                 .parse::<u32>()
                 .ok()

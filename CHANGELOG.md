@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-alpha.15 — 2026-12-25
 
 - **Dávka 4 – SBOM a atestace release**: release workflow nově
   ke každému vydání přikládá SBOM soubory
