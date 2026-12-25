@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Oprava Docker buildu**: Dockerfile nově kopíruje
+  `launcher/assets/donut.ico.b64`, kterou server `build.rs` od
+  alpha.11 potřebuje pro ikonu Windows exe; bez ní image
+  nešla sestavit.
+
 - **Automatické ověření balíčků v CI/release**: po zabalení se
   archiv zkontroluje skriptem `.github/scripts/verify_package.py` –
   musí obsahovat všechny očekávané soubory (server, na Windows i
