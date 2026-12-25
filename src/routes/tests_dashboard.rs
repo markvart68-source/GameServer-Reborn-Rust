@@ -2389,3 +2389,36 @@ async fn avatars_disabled_keeps_origin_urls_and_404() {
     );
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test]
+async fn dashboards_send_security_headers_game_api_does_not() {
+    let fx = fixture();
+    for uri in ["/dashboard", "/userdash", "/dashboard/api/security/status"] {
+        let response = call(&fx.app, "GET", uri, &[], Body::empty()).await;
+        let get = |name: &str| {
+            response
+                .headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(get("x-content-type-options"), "nosniff", "{uri}");
+        assert_eq!(get("referrer-policy"), "no-referrer", "{uri}");
+        assert_eq!(get("x-frame-options"), "DENY", "{uri}");
+        assert!(get("permissions-policy").contains("camera=()"), "{uri}");
+        let csp = get("content-security-policy");
+        assert!(csp.contains("default-src 'self'"), "{uri}: {csp}");
+        assert!(csp.contains("frame-ancestors 'none'"), "{uri}: {csp}");
+        assert!(csp.contains("object-src 'none'"), "{uri}: {csp}");
+        // Inline skripty šablon musí dál fungovat.
+        assert!(
+            csp.contains("script-src 'self' 'unsafe-inline'"),
+            "{uri}: {csp}"
+        );
+    }
+    // Herní API hlavičkami nezatěžujeme (klient je nečeká).
+    let response = call(&fx.app, "GET", "/health", &[], Body::empty()).await;
+    assert!(response.headers.get("content-security-policy").is_none());
+    assert!(response.headers.get("x-frame-options").is_none());
+}

@@ -34,8 +34,9 @@ pub mod users;
 use std::sync::atomic::Ordering;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{StatusCode, header};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
@@ -91,9 +92,16 @@ pub fn router(config: &crate::config::Config) -> Router<AppState> {
         // Fáze 3: /probe, /connect/* a /proxy/identity/*
         .merge(connect::router())
         .nest("/proxy/identity", identity::router())
-        // Fáze 4: admin a user dashboardy
-        .nest("/dashboard", dashboard::router())
-        .nest("/userdash", userdash::router())
+        // Fáze 4: admin a user dashboardy (s bezpečnostními
+        // hlavičkami; herní API je nemá, aby se nerozbil klient)
+        .nest(
+            "/dashboard",
+            dashboard::router().layer(from_fn(security_headers)),
+        )
+        .nest(
+            "/userdash",
+            userdash::router().layer(from_fn(security_headers)),
+        )
         // Fáze 5: DLC soubory (local_dlc_folder, výchozí /dlc)
         .merge(dlc::router(config))
         // Avatary hráčů (GET /avatar/<mayhemId> + catch-all
@@ -137,3 +145,45 @@ mod tests_players;
 mod tests_roles;
 #[cfg(test)]
 mod tests_security;
+
+/// Bezpečnostní hlavičky dashboardů (admin + user).
+///
+/// CSP je vynucená (ne report-only), ale šablony používají
+/// inline skripty, inline styly i inline event handlery
+/// (`onclick=` apod.), takže `script-src`/`style-src` musí
+/// povolit `'unsafe-inline'` – jinak by dashboard přestal
+/// fungovat. I tak politika zakazuje externí zdroje,
+/// vkládání do cizího rámu (clickjacking), `<object>`,
+/// cizí `base` a odesílání formulářů mimo server. Obrázky
+/// jsou jen vlastní (`/avatar/…`, assety) a `data:` (QR/
+/// náhledy), SSE i fetch jdou na stejný origin
+/// (`connect-src 'self'`). Až se inline skripty přesunou do
+/// souborů, půjde `'unsafe-inline'` ze `script-src` odebrat.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    let values: [(&str, &str); 5] = [
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("x-frame-options", "DENY"),
+        (
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=(), payment=()",
+        ),
+        (
+            "content-security-policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; \
+             style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+             connect-src 'self'; font-src 'self' data:; \
+             object-src 'none'; base-uri 'self'; \
+             form-action 'self'; frame-ancestors 'none'",
+        ),
+    ];
+    for (name, value) in values {
+        headers.insert(
+            axum::http::HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
+    response
+}

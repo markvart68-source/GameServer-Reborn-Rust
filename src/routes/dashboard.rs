@@ -52,6 +52,7 @@ use axum::routing::{get, post};
 use rand::RngExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use super::common::{blocking, now_secs};
 use super::dashboard_ui::{Lang, Ui};
@@ -891,16 +892,19 @@ fn record_login_success(state: &AppState, keys: &(String, String)) {
         .record_success(&[&keys.0, &keys.1]);
 }
 
+/// Tělo přihlašovacích/security požadavků. Citlivá pole jsou
+/// `Zeroizing`, aby se hesla/kódy/token po použití přepsaly
+/// v paměti místo pouhého uvolnění.
 #[derive(Deserialize, Default)]
 struct CredentialsBody {
     email: Option<String>,
-    password: Option<String>,
-    password_confirm: Option<String>,
-    code: Option<String>,
-    current_password: Option<String>,
-    new_password: Option<String>,
+    password: Option<Zeroizing<String>>,
+    password_confirm: Option<Zeroizing<String>>,
+    code: Option<Zeroizing<String>>,
+    current_password: Option<Zeroizing<String>>,
+    new_password: Option<Zeroizing<String>>,
     /// Pozvánkový token (přijetí pozvánky).
-    token: Option<String>,
+    token: Option<Zeroizing<String>>,
     /// Role pro pozvánku / změnu role (`admin`/`moderator`).
     role: Option<String>,
 }
@@ -1353,7 +1357,7 @@ async fn security_totp_enable(State(state): State<AppState>, headers: HeaderMap)
     .await
 }
 
-fn new_recovery_codes_json() -> (Vec<String>, String) {
+fn new_recovery_codes_json() -> (Vec<Zeroizing<String>>, String) {
     let codes = admin_auth::generate_recovery_codes();
     let hashes: Vec<String> = codes
         .iter()

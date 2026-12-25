@@ -5,6 +5,8 @@
 //! s graceful shutdown (Ctrl-C / SIGTERM), periodické čištění
 //! prošlých sessions a automatické zálohy.
 
+#![forbid(unsafe_code)]
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,7 +37,7 @@ async fn main() -> anyhow::Result<()> {
     // Windows Firewall: při interaktivním spuštění zajisti
     // příchozí pravidlo pro port serveru (případně jeden UAC
     // dotaz). Selhání/odmítnutí start neblokuje.
-    project_eden::firewall::maybe_setup(&config);
+    let firewall_done = project_eden::firewall::maybe_setup(&config);
 
     // HTTPS se ověří hned na začátku: chybný/chybějící
     // certifikát při zapnutém https_enabled znamená chybu
@@ -165,8 +167,14 @@ async fn main() -> anyhow::Result<()> {
     if let Some(exe) = project_eden::updater::take_pending_restart() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         tracing::info!(exe = %exe.display(), "spouštím aktualizovanou verzi serveru");
-        std::process::Command::new(&exe)
-            .args(&args)
+        let mut command = std::process::Command::new(&exe);
+        command.args(&args);
+        if firewall_done {
+            // Firewall už řešil tento běh (nebo launcher);
+            // aktualizovaná verze se nemá ptát znovu.
+            command.env("GSR_FIREWALL_DONE", "1");
+        }
+        command
             .spawn()
             .with_context(|| format!("nelze spustit aktualizovanou binárku {}", exe.display()))?;
     }

@@ -20,6 +20,7 @@ use argon2::Argon2;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use rand::RngExt;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 /// Minimální délka admin hesla.
 pub const MIN_PASSWORD_LEN: usize = 10;
@@ -105,8 +106,8 @@ pub fn valid_email(email: &str) -> bool {
 
 /// Nový náhodný TOTP secret (160 bitů) v base32 pro uložení
 /// i ruční zadání do autentizační aplikace.
-pub fn generate_totp_secret() -> String {
-    totp_rs::Secret::generate().to_base32()
+pub fn generate_totp_secret() -> Zeroizing<String> {
+    Zeroizing::new(totp_rs::Secret::generate().to_base32())
 }
 
 fn totp(secret_base32: &str, account_email: &str) -> Option<totp_rs::Totp> {
@@ -161,11 +162,13 @@ pub fn qr_svg(uri: &str) -> Option<String> {
 
 /// Normalizace záložního kódu: velká písmena bez pomlček/mezer,
 /// aby šel zadat s pomlčkou i bez ní.
-pub fn normalize_recovery_code(code: &str) -> String {
-    code.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .flat_map(char::to_uppercase)
-        .collect()
+pub fn normalize_recovery_code(code: &str) -> Zeroizing<String> {
+    Zeroizing::new(
+        code.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .flat_map(char::to_uppercase)
+            .collect(),
+    )
 }
 
 /// SHA-256 hash záložního kódu (v DB se ukládá jen hash).
@@ -176,7 +179,7 @@ pub fn recovery_code_hash(code: &str) -> String {
 
 /// Vygeneruje záložní kódy ve tvaru `XXXX-XXXX-XXXX`
 /// (zobrazí se uživateli jen jednou při vytvoření).
-pub fn generate_recovery_codes() -> Vec<String> {
+pub fn generate_recovery_codes() -> Vec<Zeroizing<String>> {
     const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     let mut rng = rand::rng();
     (0..RECOVERY_CODE_COUNT)
@@ -184,12 +187,12 @@ pub fn generate_recovery_codes() -> Vec<String> {
             let chars: Vec<char> = (0..12)
                 .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
                 .collect();
-            format!(
+            Zeroizing::new(format!(
                 "{}-{}-{}",
                 chars[0..4].iter().collect::<String>(),
                 chars[4..8].iter().collect::<String>(),
                 chars[8..12].iter().collect::<String>()
-            )
+            ))
         })
         .collect()
 }
@@ -309,15 +312,15 @@ mod tests {
         let codes = generate_recovery_codes();
         assert_eq!(codes.len(), RECOVERY_CODE_COUNT);
         for code in &codes {
-            assert_eq!(code.len(), 14, "{code}");
+            assert_eq!(code.len(), 14, "{}", **code);
             // Hash nezávisí na pomlčkách a velikosti písmen.
             assert_eq!(
                 recovery_code_hash(code),
                 recovery_code_hash(&code.replace('-', "").to_lowercase())
             );
-            assert_ne!(recovery_code_hash(code), *code);
+            assert_ne!(recovery_code_hash(code), **code);
         }
-        let unique: std::collections::HashSet<_> = codes.iter().collect();
+        let unique: std::collections::HashSet<_> = codes.iter().map(|c| &**c).collect();
         assert_eq!(unique.len(), codes.len());
     }
 

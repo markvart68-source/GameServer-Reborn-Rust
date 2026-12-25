@@ -15,6 +15,8 @@
 //! Fáze 5 · Provoz: zálohy, cache souborů/DLC, e-maily,
 //! metriky a logování do `latest.log`.
 
+#![forbid(unsafe_code)]
+
 pub mod admin_auth;
 pub mod app;
 pub mod avatar;

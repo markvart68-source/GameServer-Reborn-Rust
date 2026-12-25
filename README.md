@@ -346,6 +346,14 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   znovu používá funkce z identity proxy Fáze 3. Když není zapnuté
   ani jedno, kód se neposílá ani nekontroluje jako v originálu –
   pro veřejný provoz proto SMTP nebo TSTO API zapni.
+- Dashboardy posílají bezpečnostní hlavičky: CSP (jen vlastní
+  zdroje, žádný cizí rám – clickjacking; inline skripty šablon
+  jsou povolené), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`
+  a střídmou `Permissions-Policy`. Herní API je nemá, aby se
+  nerozbil klient. Hesla, kódy a TOTP secret se v paměti drží
+  jako `Zeroizing` a po použití přepíšou; kód serveru
+  i launcheru zakazuje `unsafe` (`#![forbid(unsafe_code)]`).
 - Cookies mají příznak `Secure` jen při zapnutém HTTPS
   (`https_enabled`, viz sekce Volitelné HTTPS níže), aby
   dashboard fungoval i lokálně přes HTTP. Při veřejném provozu

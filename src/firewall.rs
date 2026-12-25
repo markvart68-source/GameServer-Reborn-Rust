@@ -228,14 +228,20 @@ pub fn handle_cli_args(args: &[String]) -> Option<i32> {
 /// spuštění exe). Přeskočí se, když je vypnuté v configu,
 /// launcher už ho udělal (`GSR_FIREWALL_DONE`), uživatel ho
 /// zakázal (`GSR_NO_FIREWALL`), nebo neběžíme interaktivně
-/// (služba). Výsledek si poznamená do prostředí, aby se po
-/// restartu autoupdaterem neptalo znovu.
-pub fn maybe_setup(config: &Config) {
-    if !config.windows_firewall
-        || std::env::var_os("GSR_FIREWALL_DONE").is_some()
-        || std::env::var_os("GSR_NO_FIREWALL").is_some()
-    {
-        return;
+/// (služba).
+///
+/// Vrací true, když je firewall pro tento běh vyřešený
+/// (nastavený, nebo ho řešil launcher) a volající to má
+/// předat případnému restartovanému procesu po aktualizaci
+/// jako `GSR_FIREWALL_DONE=1` v jeho prostředí, aby se
+/// neptalo znovu. Vlastní prostředí se nemění (set_var je
+/// od edice 2024 unsafe a projekt unsafe zakazuje).
+pub fn maybe_setup(config: &Config) -> bool {
+    if std::env::var_os("GSR_FIREWALL_DONE").is_some() {
+        return true;
+    }
+    if !config.windows_firewall || std::env::var_os("GSR_NO_FIREWALL").is_some() {
+        return false;
     }
     #[cfg(target_os = "windows")]
     {
@@ -248,11 +254,10 @@ pub fn maybe_setup(config: &Config) {
                      nastavit; hráči zvenku se nemusí připojit"
                 );
             }
+            return true;
         }
     }
-    // SAFETY: jednovláknový start serveru před spuštěním úloh;
-    // proměnnou čte jen případný restartovaný proces.
-    unsafe { std::env::set_var("GSR_FIREWALL_DONE", "1") };
+    false
 }
 
 #[cfg(test)]

@@ -365,6 +365,15 @@ nothing extra needs to be installed.
   from Phase 3. When neither is enabled, the code is neither sent
   nor checked, as in the original – for public operation, enable
   SMTP or the TSTO API.
+- Dashboards send security headers: CSP (own sources only,
+  no foreign framing/clickjacking; template inline scripts
+  are allowed), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`
+  and a modest `Permissions-Policy`. The game API does not
+  carry them, so the client cannot break. Passwords, codes
+  and the TOTP secret are held in memory as `Zeroizing` and
+  overwritten after use; server and launcher code forbids
+  `unsafe` (`#![forbid(unsafe_code)]`).
 - Cookies carry the `Secure` flag only when HTTPS is enabled
   (`https_enabled`, see the Optional HTTPS section below), so the
   dashboard also works locally over HTTP. For public operation,

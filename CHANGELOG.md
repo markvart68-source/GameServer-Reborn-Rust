@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Bezpečnostní dávka 2**: server i launcher mají
+  `#![forbid(unsafe_code)]` (jediné unsafe `set_var` ve
+  firewallu nahrazeno předáním `GSR_FIREWALL_DONE` jen
+  restartovanému procesu), dashboardy posílají bezpečnostní
+  hlavičky (CSP zakazující externí zdroje a vkládání do
+  rámu, `nosniff`, `Referrer-Policy`, `Permissions-Policy`;
+  herní API bez nich) a hesla/kódy/TOTP secret se v paměti
+  drží jako `Zeroizing` a po použití přepíšou; Debug výpis
+  konfigurace tajemství rediguje.
+
 - **Bezpečnostní kontroly v CI**: nový job `cargo audit` +
   `cargo deny check` (pravidla v `deny.toml` – zranitelnosti,
   licence, jen crates.io) + `cargo machete` pro server i launcher,

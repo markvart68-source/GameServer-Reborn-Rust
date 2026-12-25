@@ -51,6 +51,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1.30", features = ["v4"] }
 zip = { version = "9.10", default-features = false, features = ["deflate"] }
+# Přepis tajemství v paměti po použití (hesla, TOTP, kódy).
+zeroize = { version = "1", features = ["serde"] }
 
 [build-dependencies]
 embed-resource = "3"

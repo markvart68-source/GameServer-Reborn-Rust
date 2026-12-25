@@ -106,7 +106,7 @@ impl BackupRemoteType {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub verbose: bool,
@@ -295,6 +295,27 @@ pub struct Config {
     /// konzole. Start neblokuje, nic nemaže ani neopravuje
     /// a server kvůli nálezu nespadne. false = nekontrolovat.
     pub integrity_check_on_start: bool,
+}
+
+/// Debug záměrně nevypisuje tajemství (admin_key, jwt_secret,
+/// tsto_api_key, smtp_pass, backup_remote_password), aby se
+/// nedostala do logů ani chybových hlášek. Pole zůstávají
+/// String kvůli serializaci do config.toml a generickému
+/// dashboardu; zeroize se používá pro lokální kopie hesel/
+/// kódů/secretů (viz admin_auth a dashboard), Drop pro
+/// Config by rozbil struct-update syntaxi v celém kódu.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("listen_port", &self.listen_port)
+            .field("https_enabled", &self.https_enabled)
+            .field("admin_key", &"<redacted>")
+            .field("jwt_secret", &"<redacted>")
+            .field("tsto_api_key", &"<redacted>")
+            .field("smtp_pass", &"<redacted>")
+            .field("backup_remote_password", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Config {
@@ -645,6 +666,21 @@ mod tests {
         assert!(!c.discord_presence_enabled);
         assert!(c.integrity_check_on_start);
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
+    }
+
+    #[test]
+    fn debug_redacts_secrets() {
+        let c = Config {
+            admin_key: "tajny-admin-klic".to_owned(),
+            smtp_pass: "tajne-smtp-heslo".to_owned(),
+            tsto_api_key: "tajny-tsto-klic".to_owned(),
+            ..Config::default()
+        };
+        let debug = format!("{c:?}");
+        assert!(!debug.contains("tajny-admin-klic"), "{debug}");
+        assert!(!debug.contains("tajne-smtp-heslo"), "{debug}");
+        assert!(!debug.contains("tajny-tsto-klic"), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
     }
 
     #[test]
