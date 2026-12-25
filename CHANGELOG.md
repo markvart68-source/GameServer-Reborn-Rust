@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Automatické ověření balíčků v CI/release**: po zabalení se
+  archiv zkontroluje skriptem `.github/scripts/verify_package.py` –
+  musí obsahovat všechny očekávané soubory (server, na Windows i
+  launcher `Project-Eden.exe`, start skripty, `configs/`,
+  `directions/`, `dlc/README.txt`, `data/README.txt`,
+  `config.example.toml`, README, CHANGELOG, LICENSE; na Ubuntu i
+  systemd službu), nesmí obsahovat položky lišící se jen velikostí
+  písmen (na Windows by se přepsaly – bug z alpha.9) ani zakázané
+  soubory (`config.toml`, `data/users.db`, `latest.log`, `*.old`).
+  Následuje smoke test: balíček se rozbalí do čistého adresáře,
+  server se spustí na nestandardním portu, ověří se `GET /health`
+  a vytvoření `config.toml`, `data/` a `dlc/`. V release workflow
+  běží ověření pro oba balíčky před nahráním assetů, v CI při
+  každém pushi self-test ověření (syntetické archivy) a ověření
+  Ubuntu balíčku.
+
 ## v0.1.0-alpha.12 — 2026-12-24
 
 - **Barevná konzole**: řádky živé konzole v dashboardu i

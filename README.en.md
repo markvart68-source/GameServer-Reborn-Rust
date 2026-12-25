@@ -727,11 +727,18 @@ nothing extra needs to be installed.
 
 - **CI** (`.github/workflows/ci.yml`): on every push to `main` and
   in pull requests, GitHub Actions runs `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+  `cargo clippy --all-targets -- -D warnings` and `cargo test`,
+  a self-test of the package verification, and builds + verifies
+  the Ubuntu package (archive contents and a smoke test of the
+  unpacked server).
 - **Release** (`.github/workflows/release.yml`): just create and
   push a version tag, e.g. `v0.1.0-alpha.12` (or create the tag in
   the GitHub UI under Releases → Draft a new release), and Actions
-  compiles the Windows and Ubuntu packages itself, computes
+  compiles the Windows and Ubuntu packages itself, verifies both
+  with `.github/scripts/verify_package.py` (expected files incl.
+  the launcher, no entries differing only by letter case, no
+  forbidden files such as `config.toml`/`data/users.db`, plus a
+  smoke test of the unpacked package via `GET /health`), computes
   `SHA256SUMS.txt` and publishes a GitHub Release (tags with
   `alpha`/`beta`/`rc` as pre-releases; notes are taken from the
   version's section in `CHANGELOG.md`). Before releasing, remember

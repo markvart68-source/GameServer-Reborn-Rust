@@ -701,11 +701,17 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
 
 - **CI** (`.github/workflows/ci.yml`): při každém pushi na `main`
   a v pull requestech GitHub Actions spustí `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings` a `cargo test`.
+  `cargo clippy --all-targets -- -D warnings` a `cargo test`,
+  self-test ověření balíčků a sestaví + ověří Ubuntu balíček
+  (obsah archivu a smoke test rozbaleného serveru).
 - **Release** (`.github/workflows/release.yml`): stačí vytvořit
   a pushnout tag verze, např. `v0.1.0-alpha.12` (nebo tag vytvořit
   v GitHub UI v sekci Releases → Draft a new release), a Actions
-  sám zkompiluje Windows i Ubuntu balíčky, spočítá `SHA256SUMS.txt`
+  sám zkompiluje Windows i Ubuntu balíčky, oba ověří skriptem
+  `.github/scripts/verify_package.py` (očekávané soubory vč.
+  launcheru, žádné položky lišící se jen velikostí písmen, žádné
+  zakázané soubory jako `config.toml`/`data/users.db`, plus smoke
+  test rozbaleného balíčku přes `GET /health`), spočítá `SHA256SUMS.txt`
   a publikuje GitHub Release (tagy s `alpha`/`beta`/`rc` jako
   pre-release, poznámky vezme ze sekce dané verze v `CHANGELOG.md`).
   Před vydáním nezapomeň zvýšit verzi v `Cargo.toml`
