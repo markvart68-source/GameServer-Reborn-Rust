@@ -207,11 +207,14 @@ async fn get_land(
         let Some(save_path) = owner.land_save_path.filter(|p| !p.is_empty()) else {
             return land_not_found();
         };
-        let bytes = match std::fs::read(&save_path) {
+        let bytes = match state
+            .town_cache
+            .read(&owner_mayhem_id, Path::new(&save_path))
+        {
             Ok(bytes) if !bytes.is_empty() => bytes,
             _ => return land_not_found(),
         };
-        let mut land = match data::LandMessage::decode(bytes.as_slice()) {
+        let mut land = match data::LandMessage::decode(&bytes[..]) {
             Ok(land) => land,
             Err(err) => {
                 tracing::error!(%err, land_id, "uložený LandMessage nelze dekódovat");
@@ -272,7 +275,7 @@ fn visitor_friend_list(
         .join(owner_mayhem_id)
         .join(format!("{owner_mayhem_id}.events"));
     let events = match std::fs::read(&path) {
-        Ok(bytes) => match data::EventsMessage::decode(bytes.as_slice()) {
+        Ok(bytes) => match data::EventsMessage::decode(&bytes[..]) {
             Ok(events) => events,
             Err(err) => {
                 tracing::warn!(%err, path = %path.display(), "events soubor nelze dekódovat");
@@ -367,6 +370,8 @@ async fn save_land(
             tracing::error!(%err, path = %save_path.display(), "zápis landu selhal");
             return internal_error();
         }
+        // Write-through: disk je zapsaný, cache drží stejné bajty.
+        state.town_cache.store(&land_id, &save_path, &body);
         clear_events_file(&state.config.data_directory, &land_id);
         xml_response(LAND_UPDATE_RESPONSE)
     })

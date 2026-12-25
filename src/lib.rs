@@ -41,5 +41,6 @@ pub mod routes;
 pub mod session;
 pub mod stats;
 pub mod tls;
+pub mod town_cache;
 pub mod tsto;
 pub mod updater;

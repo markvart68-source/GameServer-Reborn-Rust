@@ -295,6 +295,14 @@ pub struct Config {
     /// konzole. Start neblokuje, nic nemaže ani neopravuje
     /// a server kvůli nálezu nespadne. false = nekontrolovat.
     pub integrity_check_on_start: bool,
+    /// LRU cache měst v paměti v MiB (viz `town_cache`):
+    /// výchozích 64 = opakované načítání města (protoland,
+    /// friendData, žebříček, export) nemusí číst disk; disk
+    /// zůstává zdrojem pravdy, zápisy jdou vždy na disk
+    /// a ruční editace souboru se pozná podle mtime/velikosti.
+    /// 0 = cache vypnutá (čte se vždy z disku jako dřív).
+    /// Změna platí po restartu.
+    pub town_cache_mb: u64,
 }
 
 /// Debug záměrně nevypisuje tajemství (admin_key, jwt_secret,
@@ -383,6 +391,7 @@ impl Default for Config {
             backup_alert_email: String::new(),
             discord_presence_enabled: false,
             integrity_check_on_start: true,
+            town_cache_mb: 64,
         }
     }
 }
@@ -616,6 +625,9 @@ impl Config {
         if let Ok(v) = std::env::var("GSR_INTEGRITY_CHECK_ON_START") {
             self.integrity_check_on_start = parse_env("GSR_INTEGRITY_CHECK_ON_START", &v)?;
         }
+        if let Ok(v) = std::env::var("GSR_TOWN_CACHE_MB") {
+            self.town_cache_mb = parse_env("GSR_TOWN_CACHE_MB", &v)?;
+        }
         Ok(())
     }
 }
@@ -665,6 +677,7 @@ mod tests {
         assert!(c.backup_alert_email.is_empty());
         assert!(!c.discord_presence_enabled);
         assert!(c.integrity_check_on_start);
+        assert_eq!(c.town_cache_mb, 64);
         assert_eq!(c.database_path(), PathBuf::from("data/users.db"));
     }
 

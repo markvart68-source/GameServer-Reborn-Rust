@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **LRU cache měst v paměti**: opakované načítání města
+  (GET protoland vlastní i přátel, friendData, žebříček,
+  export, inspectLand) nově jde přes LRU cache v paměti
+  s konfigurovatelným limitem (`town_cache_mb`, výchozí
+  64 MiB, 0 = vypnuto, env `GSR_TOWN_CACHE_MB`). Disk
+  zůstává zdrojem pravdy: uložení, import i reset timerů
+  zapisují vždy nejdřív na disk a pak aktualizují cache
+  (write-through), ruční editace town souboru se pozná
+  podle mtime/velikosti, smazání účtu/města položku
+  invaliduje, po obnově zálohy se cache celá vyčistí
+  a zálohy i kontrola integrity čtou dál z disku.
+  Metriky hit/miss/entries/bytes v `/metrics`. Vlastní
+  implementace bez nové závislosti.
+
 ## v0.1.0-alpha.15 — 2026-12-25
 
 - **Dávka 4 – SBOM a atestace release**: release workflow nově

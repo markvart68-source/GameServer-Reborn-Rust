@@ -681,6 +681,18 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   a server kvůli nálezu nespadne. Vypnout jde volbou
   `integrity_check_on_start = false` (nebo
   `GSR_INTEGRITY_CHECK_ON_START=false`).
+- **Cache měst v paměti:** opakované načítání města
+  (GET protoland vlastní i přátel, friendData, žebříček,
+  export, inspectLand) jde přes LRU cache v paměti
+  (výchozí limit 64 MiB, `town_cache_mb`, 0 = vypnuto,
+  nebo `GSR_TOWN_CACHE_MB`). Disk zůstává zdrojem pravdy:
+  uložení města, import i reset timerů zapisují vždy
+  nejdřív na disk a teprve pak aktualizují cache, ruční
+  editace town souboru se pozná podle mtime/velikosti,
+  po obnově zálohy se cache vyčistí a zálohy i kontrola
+  integrity čtou dál přímo z disku. Metriky
+  `town_cache_hits_total`/`town_cache_misses_total`/
+  `town_cache_entries`/`town_cache_bytes` v `/metrics`.
 - **Metriky (modul 27):** `GET /metrics` ve formátu
   Prometheus přes metrics + metrics-exporter-prometheus.
   Názvy a labely jako prom-client originálu:

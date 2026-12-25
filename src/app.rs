@@ -68,6 +68,9 @@ pub struct AppState {
     pub backups: Arc<BackupManager>,
     /// Cache JSON konfigurací (Fáze 5, modul 25).
     pub file_cache: Arc<JsonCache>,
+    /// LRU cache měst v paměti (viz [`crate::town_cache`]);
+    /// disk zůstává zdrojem pravdy.
+    pub town_cache: Arc<crate::town_cache::TownCache>,
     /// Maintenance zámek: běžné požadavky drží read zámek,
     /// obnova zálohy write zámek, aby se data neměnila pod rukama.
     pub maintenance: Arc<tokio::sync::RwLock<()>>,
@@ -88,6 +91,7 @@ impl AppState {
             config.backup_interval_ms,
         ));
         let updater = Arc::new(crate::updater::UpdaterState::new(&config));
+        let town_cache_mb = config.town_cache_mb;
         let state = Self {
             updater,
             config: Arc::new(config),
@@ -113,6 +117,7 @@ impl AppState {
             )),
             backups,
             file_cache: Arc::new(JsonCache::default()),
+            town_cache: Arc::new(crate::town_cache::TownCache::new(town_cache_mb)),
             maintenance: Arc::new(tokio::sync::RwLock::new(())),
             console: crate::logging::console_hub(),
         };

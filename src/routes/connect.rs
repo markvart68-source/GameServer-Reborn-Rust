@@ -136,10 +136,15 @@ fn initialize_player_data(state: &AppState, mayhem_id: &str) -> Option<(String, 
         Ok(())
     })();
     match result {
-        Ok(()) => Some((
-            land_path.to_string_lossy().replace('\\', "/"),
-            currency_path.to_string_lossy().replace('\\', "/"),
-        )),
+        Ok(()) => {
+            // Nový hráč: případná stará položka cache pro toto
+            // ID nesmí přežít inicializaci města.
+            state.town_cache.invalidate(mayhem_id);
+            Some((
+                land_path.to_string_lossy().replace('\\', "/"),
+                currency_path.to_string_lossy().replace('\\', "/"),
+            ))
+        }
         Err(err) => {
             tracing::error!(%err, mayhem_id, "inicializace dat hráče selhala");
             None

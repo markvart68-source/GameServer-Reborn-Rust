@@ -709,6 +709,19 @@ nothing extra needs to be installed.
   stops the server. Turn it off with
   `integrity_check_on_start = false` (or
   `GSR_INTEGRITY_CHECK_ON_START=false`).
+- **In-memory town cache:** repeated town loads (GET
+  protoland for your own and friends' towns, friendData,
+  leaderboard, export, inspectLand) go through an in-memory
+  LRU cache (default limit 64 MiB, `town_cache_mb`,
+  0 = disabled, or `GSR_TOWN_CACHE_MB`). The disk stays the
+  source of truth: saving a town, importing and resetting
+  timers always write to disk first and only then update the
+  cache, a manual edit of a town file is detected via
+  mtime/size, the cache is cleared after a backup restore,
+  and backups and the integrity check keep reading straight
+  from disk. Metrics `town_cache_hits_total` /
+  `town_cache_misses_total` / `town_cache_entries` /
+  `town_cache_bytes` in `/metrics`.
 - **Metrics (module 27):** `GET /metrics` in Prometheus format via
   metrics + metrics-exporter-prometheus. Names and labels as in
   the original's prom-client: `http_requests_total`,

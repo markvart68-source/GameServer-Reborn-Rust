@@ -284,3 +284,17 @@ discord_presence_enabled = false
 # EN: block startup, delete or repair anything, and never stops
 # EN: the server. false = do not check.
 integrity_check_on_start = true
+# LRU cache měst v paměti v MiB: výchozích 64 = opakované
+# načítání města (protoland, friendData, žebříček, export)
+# nemusí číst disk. Disk zůstává zdrojem pravdy: zápisy jdou
+# vždy nejdřív na disk, ruční editace town souboru se pozná
+# podle mtime/velikosti a po obnově zálohy se cache vyčistí.
+# 0 = cache vypnutá (čte se vždy z disku jako dřív).
+# EN: In-memory LRU town cache in MiB: the default 64 means
+# EN: repeated town loads (protoland, friendData, leaderboard,
+# EN: export) need not read the disk. The disk stays the source
+# EN: of truth: writes always go to disk first, a manual edit
+# EN: of a town file is detected via mtime/size, and the cache
+# EN: is cleared after a backup restore. 0 = cache disabled
+# EN: (always read from disk, as before).
+town_cache_mb = 64

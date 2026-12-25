@@ -23,9 +23,15 @@ pub fn router() -> Router<AppState> {
         .route("/admin/inspectLand/{mayhem_id}", get(inspect_land))
 }
 
-fn land_save_path(state: &AppState, mayhem_id: &str) -> Result<Option<String>, Response> {
+/// Vrací (cesta k landu, kanonické mayhemId vlastníka) –
+/// parametr routy může být i userId, cache se ale klíčuje
+/// mayhemId jako všude jinde.
+fn land_save_path(state: &AppState, mayhem_id: &str) -> Result<Option<(String, String)>, Response> {
     match state.db.user_by_mayhem_or_user_id(mayhem_id) {
-        Ok(Some(user)) => Ok(user.land_save_path.filter(|p| !p.is_empty())),
+        Ok(Some(user)) => Ok(user
+            .land_save_path
+            .filter(|p| !p.is_empty())
+            .map(|path| (path, user.mayhem_id.unwrap_or_else(|| mayhem_id.to_owned())))),
         Ok(None) => Ok(None),
         Err(err) => {
             tracing::error!(%err, mayhem_id, "dotaz na land cestu selhal");
@@ -40,12 +46,16 @@ fn land_save_path(state: &AppState, mayhem_id: &str) -> Result<Option<String>, R
 /// v originálu (jednotlivá routa); hromadná akce ho radši
 /// nahlásí jako chybu a soubor nepřepíše.
 pub fn reset_timers_file(
+    state: &AppState,
     save_path: &str,
     mayhem_id: &str,
     replace_corrupt: bool,
 ) -> Result<(), String> {
-    let bytes = std::fs::read(save_path).map_err(|err| format!("nelze přečíst land: {err}"))?;
-    let mut land = match data::LandMessage::decode(bytes.as_slice()) {
+    let bytes = state
+        .town_cache
+        .read(mayhem_id, std::path::Path::new(save_path))
+        .map_err(|err| format!("nelze přečíst land: {err}"))?;
+    let mut land = match data::LandMessage::decode(&bytes[..]) {
         Ok(land) => land,
         Err(err) if replace_corrupt => {
             tracing::warn!(%err, mayhem_id, "LandMessage nelze dekódovat, vytvářím minimální");
@@ -71,8 +81,13 @@ pub fn reset_timers_file(
     land.friend_list_data.clear();
     land.friend_list_data_is_created_and_saved = Some(false);
 
-    std::fs::write(save_path, land.encode_to_vec())
-        .map_err(|err| format!("nelze zapsat land: {err}"))
+    let encoded = land.encode_to_vec();
+    std::fs::write(save_path, &encoded).map_err(|err| format!("nelze zapsat land: {err}"))?;
+    // Write-through do cache (disk už je zapsaný).
+    state
+        .town_cache
+        .store(mayhem_id, std::path::Path::new(save_path), &encoded);
+    Ok(())
 }
 
 /// POST admin/resetTimers – reset denních friend timerů v land souboru.
@@ -86,15 +101,15 @@ async fn reset_timers(
     }
     let actor = admin_actor(&state, &headers);
     blocking(move || {
-        let save_path = match land_save_path(&state, &mayhem_id) {
-            Ok(Some(path)) => path,
+        let (save_path, owner_mayhem_id) = match land_save_path(&state, &mayhem_id) {
+            Ok(Some(found)) => found,
             Ok(None) => {
                 return (StatusCode::NOT_FOUND, "No saved land for that user").into_response();
             }
             Err(response) => return response,
         };
         // Jako originál: poškozený land se nahradí minimálním.
-        if let Err(err) = reset_timers_file(&save_path, &mayhem_id, true) {
+        if let Err(err) = reset_timers_file(&state, &save_path, &owner_mayhem_id, true) {
             tracing::error!(%err, path = save_path, "reset timerů selhal");
             return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to reset timers").into_response();
         }
@@ -120,8 +135,8 @@ async fn inspect_land(
         return admin_unauthorized();
     }
     blocking(move || {
-        let save_path = match land_save_path(&state, &mayhem_id) {
-            Ok(Some(path)) => path,
+        let (save_path, owner_mayhem_id) = match land_save_path(&state, &mayhem_id) {
+            Ok(Some(found)) => found,
             Ok(None) => {
                 return (
                     StatusCode::NOT_FOUND,
@@ -131,7 +146,10 @@ async fn inspect_land(
             }
             Err(response) => return response,
         };
-        let bytes = match std::fs::read(&save_path) {
+        let bytes = match state
+            .town_cache
+            .read(&owner_mayhem_id, std::path::Path::new(&save_path))
+        {
             Ok(bytes) => bytes,
             Err(err) => {
                 tracing::error!(%err, path = save_path, "čtení landu selhalo");
@@ -143,7 +161,7 @@ async fn inspect_land(
             }
         };
         // Ověř, že jde o platný LandMessage (jako decode v originálu).
-        if let Err(err) = data::LandMessage::decode(bytes.as_slice()) {
+        if let Err(err) = data::LandMessage::decode(&bytes[..]) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 axum::Json(serde_json::json!({

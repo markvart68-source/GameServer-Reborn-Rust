@@ -100,12 +100,17 @@ async fn friends_list(
     .await
 }
 
-fn load_friend_data(land_save_path: Option<&str>) -> Option<data::land_message::FriendData> {
+fn load_friend_data(
+    state: &AppState,
+    mayhem_id: &str,
+    land_save_path: Option<&str>,
+) -> Option<data::land_message::FriendData> {
     let path = land_save_path.filter(|p| !p.is_empty())?;
-    let bytes = std::fs::read(path).ok()?;
-    data::LandMessage::decode(bytes.as_slice())
-        .ok()?
-        .friend_data
+    let bytes = state
+        .town_cache
+        .read(mayhem_id, std::path::Path::new(path))
+        .ok()?;
+    data::LandMessage::decode(&bytes[..]).ok()?.friend_data
 }
 
 /// GET friendData/{service} – FriendData přijatých přátel z jejich landů.
@@ -120,7 +125,9 @@ async fn friend_data_list(State(state): State<AppState>, headers: HeaderMap) -> 
             && let Ok(friends) = state.db.accepted_friends_with_land(&owner_id)
         {
             for (friend_id, land_path) in friends {
-                if let Some(friend_data) = load_friend_data(land_path.as_deref()) {
+                if let Some(friend_data) =
+                    load_friend_data(&state, &friend_id, land_path.as_deref())
+                {
                     pairs.push(data::get_friend_data_response::FriendDataPair {
                         friend_id: Some(friend_id),
                         friend_data: Some(friend_data),
@@ -164,7 +171,7 @@ async fn own_friend_data(State(state): State<AppState>, headers: HeaderMap) -> R
         else {
             return empty();
         };
-        let friend_data = load_friend_data(owner.land_save_path.as_deref());
+        let friend_data = load_friend_data(&state, &owner_id, owner.land_save_path.as_deref());
         tracing::info!(user_id = owner_id, "odesílám vlastní friendData (POST)");
         protobuf_response(&data::GetFriendDataResponse {
             friend_data: vec![data::get_friend_data_response::FriendDataPair {

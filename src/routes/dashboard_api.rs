@@ -667,6 +667,7 @@ async fn users_delete(State(state): State<AppState>, headers: HeaderMap, body: B
         {
             tracing::warn!(%err, ?dir, "smazání dat uživatele selhalo");
         }
+        state.town_cache.invalidate(&mayhem_id);
         audit(
             &state,
             &actor,
@@ -1029,7 +1030,7 @@ async fn bulk_reset_timers(
                     .as_deref()
                     .filter(|p| !p.is_empty())
                     .ok_or_else(|| "player has no saved land".to_owned())?;
-                super::admin::reset_timers_file(path, mayhem_id, false)
+                super::admin::reset_timers_file(&state, path, mayhem_id, false)
             })();
             match result {
                 Ok(()) => affected += 1,
@@ -1277,7 +1278,11 @@ pub fn validate_town_bytes(bytes: &[u8]) -> Result<(), Response> {
 /// přes dočasný soubor ve stejném adresáři. Při jakémkoli
 /// selhání zůstává původní město beze změny. Vrací cestu
 /// k záloze, pokud původní město existovalo a nebylo prázdné.
-pub fn write_town_file(path: &Path, bytes: &Bytes) -> Result<Option<PathBuf>, Response> {
+pub fn write_town_file(
+    path: &Path,
+    bytes: &Bytes,
+    cache: Option<(&crate::town_cache::TownCache, &str)>,
+) -> Result<Option<PathBuf>, Response> {
     validate_town_bytes(bytes)?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|err| {
@@ -1313,11 +1318,17 @@ pub fn write_town_file(path: &Path, bytes: &Bytes) -> Result<Option<PathBuf>, Re
         let _ = std::fs::remove_file(&tmp);
         return Err(internal(err, "přesun importovaného města"));
     }
+    // Write-through: importované město je na disku, cache
+    // drží stejné bajty (jinak by servírovala předchozí město).
+    if let Some((cache, mayhem_id)) = cache {
+        cache.store(mayhem_id, path, bytes);
+    }
     Ok(backup)
 }
 
-pub fn export_town_file(path: &Path) -> Response {
-    match std::fs::read(path) {
+pub fn export_town_file(state: &AppState, mayhem_id: &str, path: &Path) -> Response {
+    // Cache při miss čte z disku, takže chyba = město chybí.
+    match state.town_cache.read(mayhem_id, path) {
         Ok(bytes) => (
             StatusCode::OK,
             [
@@ -1327,7 +1338,7 @@ pub fn export_town_file(path: &Path) -> Response {
                     "attachment; filename=\"town.land\"",
                 ),
             ],
-            bytes,
+            bytes.to_vec(),
         )
             .into_response(),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response(),
@@ -1363,7 +1374,7 @@ async fn savefiles_upload(
         let Some(path) = land_path(&state, &user) else {
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal error").into_response();
         };
-        match write_town_file(&path, &bytes) {
+        match write_town_file(&path, &bytes, Some((&state.town_cache, &mayhem_id))) {
             Ok(backup) => {
                 let backup_name = backup
                     .as_deref()
@@ -1417,7 +1428,7 @@ async fn savefiles_export(
                     "savefile_export",
                     &format!("mayhemId={mayhem_id}"),
                 );
-                export_town_file(Path::new(path))
+                export_town_file(&state, &mayhem_id, Path::new(path))
             }
             None => (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response(),
         }
@@ -1444,6 +1455,7 @@ async fn savefiles_delete(
         }
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => {
+                state.town_cache.invalidate(&mayhem_id);
                 audit(
                     &state,
                     &actor,
@@ -2287,7 +2299,11 @@ async fn backups_restore(
     let _guard = state.maintenance.write().await;
     let result = tokio::task::spawn_blocking(move || {
         state.db.checkpoint().ok();
-        state.backups.restore_backup(&name)?;
+        let restored = state.backups.restore_backup(&name);
+        // Po obnově (i neúspěšné) se mohlo změnit cokoli –
+        // cache měst se vyčistí a načte se znovu z disku.
+        state.town_cache.clear();
+        restored?;
         state.db.reopen().map_err(|err| {
             crate::backup::BackupError::Io(std::io::Error::other(err.to_string()))
         })?;

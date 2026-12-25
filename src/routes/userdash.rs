@@ -463,6 +463,7 @@ async fn delete_account(State(state): State<AppState>, headers: HeaderMap) -> Re
                 tracing::warn!(%err, ?dir, "smazání dat účtu selhalo");
             }
         }
+        state.town_cache.invalidate(&mayhem_id);
         (
             StatusCode::OK,
             [(
@@ -518,7 +519,7 @@ async fn upload_town(
                 path
             }
         };
-        match write_town_file(&path, &bytes) {
+        match write_town_file(&path, &bytes, Some((&state.town_cache, &mayhem_id))) {
             Ok(_backup) => (StatusCode::OK, "Town uploaded").into_response(),
             Err(response) => response,
         }
@@ -531,8 +532,9 @@ async fn export_town(State(state): State<AppState>, headers: HeaderMap) -> Respo
         let Some(user) = user_from_cookie(&state, &headers) else {
             return (StatusCode::BAD_REQUEST, "No user found with that token").into_response();
         };
+        let mayhem_id = user.mayhem_id.clone().unwrap_or_default();
         match user.land_save_path.as_deref().filter(|p| !p.is_empty()) {
-            Some(path) => export_town_file(std::path::Path::new(path)),
+            Some(path) => export_town_file(&state, &mayhem_id, std::path::Path::new(path)),
             None => (StatusCode::INTERNAL_SERVER_ERROR, "Land not found").into_response(),
         }
     })
@@ -564,10 +566,10 @@ fn land_level(state: &AppState, mayhem_id: &str, land_save_path: Option<&str>) -
                 .join(format!("{mayhem_id}.land"))
         }
     };
-    let Ok(bytes) = std::fs::read(&path) else {
+    let Ok(bytes) = state.town_cache.read(mayhem_id, &path) else {
         return 1;
     };
-    let Ok(land) = crate::proto::data::LandMessage::decode(bytes.as_slice()) else {
+    let Ok(land) = crate::proto::data::LandMessage::decode(&bytes[..]) else {
         return 1;
     };
     if let Some(level) = land.user_data.and_then(|u| u.level).filter(|l| *l > 0) {
