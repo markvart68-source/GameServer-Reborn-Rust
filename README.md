@@ -713,7 +713,10 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   a v pull requestech GitHub Actions spustí `cargo fmt --check`,
   `cargo clippy --all-targets -- -D warnings` a `cargo test`,
   self-test ověření balíčků a sestaví + ověří Ubuntu balíček
-  (obsah archivu a smoke test rozbaleného serveru).
+  (obsah archivu a smoke test rozbaleného serveru) a bezpečnostní
+  kontroly závislostí (`cargo audit`, `cargo deny` dle `deny.toml`,
+  `cargo machete`). Závislosti týdně aktualizuje Dependabot,
+  GitHub Actions jsou pinované na plné SHA.
 - **Release** (`.github/workflows/release.yml`): stačí vytvořit
   a pushnout tag verze, např. `v0.1.0-alpha.14` (nebo tag vytvořit
   v GitHub UI v sekci Releases → Draft a new release), a Actions

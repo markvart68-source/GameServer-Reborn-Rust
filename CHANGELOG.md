@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Bezpečnostní kontroly v CI**: nový job `cargo audit` +
+  `cargo deny check` (pravidla v `deny.toml` – zranitelnosti,
+  licence, jen crates.io) + `cargo machete` pro server i launcher,
+  Dependabot pro týdenní aktualizace závislostí a GitHub Actions
+  pinované na plné SHA. Jediný nález: neudržovaný `basic-toml`
+  jako tranzitivní závislost askama (jen build-time), zdokumentovaná
+  výjimka v `deny.toml`.
+
 ## v0.1.0-alpha.14 — 2026-12-25
 
 - **Kontrola integrity při startu**: po startu na pozadí

@@ -741,7 +741,10 @@ nothing extra needs to be installed.
   `cargo clippy --all-targets -- -D warnings` and `cargo test`,
   a self-test of the package verification, and builds + verifies
   the Ubuntu package (archive contents and a smoke test of the
-  unpacked server).
+  unpacked server), plus dependency security checks
+  (`cargo audit`, `cargo deny` per `deny.toml`, `cargo machete`).
+  Dependabot updates dependencies weekly and GitHub Actions are
+  pinned to full SHAs.
 - **Release** (`.github/workflows/release.yml`): just create and
   push a version tag, e.g. `v0.1.0-alpha.14` (or create the tag in
   the GitHub UI under Releases → Draft a new release), and Actions
