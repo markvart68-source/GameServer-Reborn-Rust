@@ -770,6 +770,14 @@ nothing extra needs to be installed.
   version's section in `CHANGELOG.md`). Before releasing, remember
   to bump the version in `Cargo.toml` and `launcher/Cargo.toml`
   and add a section to `CHANGELOG.md`.
+- **Verifying package provenance**: each release includes SBOM
+  files `sbom-server.cdx.json` and `sbom-launcher.cdx.json`
+  (CycloneDX dependency lists), and the packages and SBOMs carry
+  a GitHub build-provenance attestation. Verify a downloaded
+  package with
+  `gh attestation verify <file> -R markvart68-source/Project-Eden`
+  (requires the [GitHub CLI](https://cli.github.com/)); checksums
+  are also in `SHA256SUMS.txt`.
 
 ## Docker
 

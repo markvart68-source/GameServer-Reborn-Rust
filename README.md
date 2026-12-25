@@ -740,6 +740,13 @@ prost-build a vendored protoc, takže není potřeba nic instalovat navíc.
   pre-release, poznámky vezme ze sekce dané verze v `CHANGELOG.md`).
   Před vydáním nezapomeň zvýšit verzi v `Cargo.toml`
   a `launcher/Cargo.toml` a doplnit sekci do `CHANGELOG.md`.
+- **Ověření původu balíčků**: ke každému release jsou přiložené
+  SBOM soubory `sbom-server.cdx.json` a `sbom-launcher.cdx.json`
+  (CycloneDX seznam závislostí) a balíčky i SBOM mají GitHub
+  atestaci původu. Stažený balíček ověříš příkazem
+  `gh attestation verify <soubor> -R markvart68-source/Project-Eden`
+  (vyžaduje [GitHub CLI](https://cli.github.com/)); kontrolní
+  součty jsou navíc v `SHA256SUMS.txt`.
 
 ## Docker
 

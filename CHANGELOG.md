@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Dávka 4 – SBOM a atestace release**: release workflow nově
+  ke každému vydání přikládá SBOM soubory
+  `sbom-server.cdx.json` a `sbom-launcher.cdx.json` (CycloneDX
+  seznam závislostí přes `cargo-cyclonedx`), zahrnuje je do
+  `SHA256SUMS.txt` a balíčky i SBOM opatřuje GitHub atestací
+  původu (`actions/attest-build-provenance`); ověření:
+  `gh attestation verify <soubor> -R markvart68-source/Project-Eden`.
+  Mimalloc jako globální alokátor změřen a **nenasazen**:
+  propustnost `/health` stejná v rámci šumu (~4 200 req/s),
+  ale RSS po startu ~22–23 MB místo ~15 MB a binárka o ~0,5 MB
+  větší – pro malý server se nevyplatí. PGO posouzeno a odloženo:
+  dvoufázový build s profdata v release workflow (vč. Windows)
+  je složitý a ověřitelný až při vydání; přínos u I/O-bound
+  serveru nejistý.
+
 - **Dávka 3 – toolchain a kvalita kódu**: `rust-toolchain.toml`
   pinuje Rust 1.100.1 pro lokální vývoj i CI (platí i pro
   launcher; Docker image soubor nekopíruje a používá Rust
