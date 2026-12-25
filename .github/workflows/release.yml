@@ -112,6 +112,8 @@ jobs:
       # balíčku; při chybě job selže a nic se nenahraje.
       - name: Ověřit balíček (obsah + smoke test)
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
         run: |
           python .github/scripts/verify_package.py "Project-Eden-$env:TAG-windows-x64.zip" --platform windows --smoke --port 14243
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
